@@ -1,0 +1,3271 @@
+# ===================================================
+# TCGA-LUAD Genomic (Somatic Mutation) Analysis
+#
+# Smoking Status Definition:
+#   Non-Smoker: tobacco_smoking_history_indicator == 1
+#   Smoker:     tobacco_smoking_history_indicator %in% c(2, 3, 4, 5)
+#               (current + reformed smokers)
+#
+# CoOncoplots:
+#   1. Overall:              Non-Smokers vs Smokers
+#   2. Female:               Female Non-Smokers vs Female Smokers
+#   3. Male:                 Male Non-Smokers vs Male Smokers
+#   4. Sex comparison:       Female Non-Smokers vs Male Non-Smokers
+#   5. Sex comparison:       Female Smokers vs Male Smokers
+#
+# Lollipop Plots (sex-stratified, within smokers/non-smokers):
+#   - LRP1B: Female Smokers vs Male Smokers
+#   - EGFR:  Female Non-Smokers vs Male Non-Smokers
+#
+# Fisher's Exact Tests (mutation rate by sex, within smokers):
+#   - LRP1B, TP53, ZFHX4
+#
+# Output: plots saved to analysis_data/final_project_plots/
+# ===================================================
+
+```{r}
+    knitr::opts_knit$set(root.dir = normalizePath("/home1/aganchet/490_cluster/analysis_data")) 
+```
+
+```{r}
+if (!require("knitr", quietly = TRUE))
+install.packages("knitr")
+if (!require("BiocManager", quietly = TRUE))
+install.packages("BiocManager")
+BiocManager::install(version = "3.21")
+if (!require("TCGAbiolinks", quietly = TRUE))
+BiocManager::install("TCGAbiolinks")
+if (!require("maftools", quietly = TRUE))
+BiocManager::install("maftools")
+library(BiocManager)
+library(TCGAbiolinks)
+library(maftools)
+```
+
+Download Clinical Data
+
+```{r}
+clin_query <- GDCquery(project = "TCGA-LUAD",
+data.category = "Clinical",
+data.type = "Clinical Supplement",
+data.format = 'BCR Biotab')
+#GDCdownload(clin_query)
+clinical.BCRtab.all <- GDCprepare(clin_query)
+clinic <- clinical.BCRtab.all$clinical_patient_luad[-c(1,2),]
+```
+
+
+
+Download Mutation
+
+
+```{r}
+colnames(clinic)[ colnames(clinic) == "bcr_patient_barcode" ] <-
+"Tumor_Sample_Barcode"
+maf_query <- GDCquery(
+project = "TCGA-LUAD",
+data.category = "Simple Nucleotide Variation",
+access = "open",
+data.type = "Masked Somatic Mutation",
+workflow.type = "Aliquot Ensemble Somatic Variant Merging and Masking"
+)
+#GDCdownload(maf_query, method = "api", files.per.chunk = 100)
+maf <- GDCprepare(maf_query)
+maf_object <- read.maf(maf = maf,
+clinicalData = clinic,
+isTCGA = TRUE)
+```
+
+
+Download Transcription Data ... need to download
+```{r}
+rna_query <- GDCquery(project ="TCGA-LUAD",
+data.category = "Transcriptome Profiling",
+data.type = "Gene Expression Quantification",
+workflow.type = "STAR - Counts")
+GDCdownload(rna_query)
+rna_se <- GDCprepare(rna_query)
+```
+
+Download Epigenomics
+
+```{r}
+query <- GDCquery(project = "TCGA-LUAD",
+                  data.category = "DNA Methylation",
+                  data.type = "Methylation Beta Value",
+                  platform = "Illumina Human Methylation 450",
+                  data.format = "Dataframe")
+GDCdownload(query)    #<-- you will need to run this!
+methylation450 <- GDCprepare(query)
+```
+
+Clinical Analysis 
+
+```{r}
+
+```
+
+
+Genomic Analysis of Smokers Vs Non Smokers
+
+```{r}
+
+#adding new column for smoking status
+maf_object@clinical.data$smoking_status <- ifelse(
+  maf_object@clinical.data$tobacco_smoking_pack_years_smoked > 0,
+  "Smoker",
+  ifelse(
+    maf_object@clinical.data$tobacco_smoking_history_indicator == 1,
+    "Non-smoker",
+    NA_character_
+  )
+)
+
+#for future use a maf object with na values insmoking status removed
+keep_samples <- maf_object@clinical.data$Tumor_Sample_Barcode[!is.na(maf_object@clinical.data$smoking_status)]
+
+
+maf_smoking_clean <- subsetMaf(
+  maf = maf_object,
+  tsb = keep_samples
+)
+
+#investigating non smoker and smoker mutation differences
+Non_smokers <- maf_object@clinical.data$Tumor_Sample_Barcode[maf_object@clinical.data$smoking_status == "Non-smoker"]
+Smokers <- maf_object@clinical.data$Tumor_Sample_Barcode[maf_object@clinical.data$smoking_status == "Smoker"]
+MAF_non_smokers = subsetMaf(maf = maf_object, tsb = Non_smokers)
+MAF_smokers = subsetMaf(maf = maf_object, tsb = Smokers)
+
+length(MAF_non_smokers@clinical.data$smoking_status)
+length(Smokers)
+coOncoplot(m1 = MAF_non_smokers, m2 = MAF_smokers, m1Name = "Non-Smokers", m2Name = "Smokers")
+
+table(maf_object@clinical.data$smoking_status)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+```
+Genomic Analysis of Female Smokers vs Male  Smokers Coonco
+
+```{r}
+
+#investigaitng male and female mutaiton differences in smokers
+table(MAF_smokers@clinical.data$gender)
+Smokers_female <- MAF_smokers@clinical.data$Tumor_Sample_Barcode[MAF_smokers@clinical.data$gender == "FEMALE"]
+Smokers_male <- MAF_smokers@clinical.data$Tumor_Sample_Barcode[MAF_smokers@clinical.data$gender == "MALE"]
+MAF_smokers_female = subsetMaf(maf = maf_object, tsb = Smokers_female)
+length(MAF_smokers_female@clinical.data$smoking_status)
+
+MAF_smokers_male = subsetMaf(maf = maf_object, tsb = Smokers_male)
+coOncoplot(m1 = MAF_smokers_female, m2 =MAF_smokers_male, m1Name = "Female  Smokers", m2Name = "Male  Smokers")
+
+
+
+```
+
+
+
+
+Fischers Test of LRP1B in smokers vs non smokers
+
+
+Fischers Test of LRP1B in male vs female smokers
+
+```{r}
+LRP1B_maf <- subsetMaf(maf = MAF_smokers, genes = "LRP1B")
+Mutation_presence <- ifelse(MAF_smokers@clinical.data$Tumor_Sample_Barcode %in% LRP1B_maf@clinical.data$Tumor_Sample_Barcode, "mutation", "no mutation")
+length(Mutation_presence)
+length(LRP1B_maf@clinical.data$gender)
+ContigencyTable_LRP1B <- table(Mutation_presence, MAF_smokers@clinical.data$gender )
+print(ContigencyTable_LRP1B)
+fisher.test(ContigencyTable_LRP1B)
+```
+
+
+
+
+
+Fischers Test for CSMD3
+
+```{r}
+TP53_maf <- subsetMaf(maf = MAF_smokers, genes = "TP53")
+Mutation_presence <- ifelse(MAF_smokers@clinical.data$Tumor_Sample_Barcode %in% TP53_maf@clinical.data$Tumor_Sample_Barcode, "mutation", "no mutation")
+length(Mutation_presence)
+length(TP53_maf@clinical.data$gender)
+ContigencyTable_TP53 <- table(Mutation_presence, MAF_smokers@clinical.data$gender )
+print(ContigencyTable_TP53)
+fisher.test(ContigencyTable_TP53)
+```
+
+Fischers test for ZFHX4
+
+```{r}
+ZFHX4_maf <- subsetMaf(maf = MAF_heavy_smokers, genes = "ZFHX4")
+Mutation_presence_ZFHX4 <- ifelse(MAF_heavy_smokers@clinical.data$Tumor_Sample_Barcode %in% ZFHX4_maf@clinical.data$Tumor_Sample_Barcode, "mutation", "no mutation")
+length(ZFHX4_maf@clinical.data$gender)
+ContigencyTable_ZFHX4 <- table(Mutation_presence_ZFHX4, MAF_heavy_smokers@clinical.data$gender )
+print(ContigencyTable_ZFHX4)
+fisher.test(ContigencyTable_ZFHX4)
+
+```
+
+
+
+Genomic Analysis of Female Smokers vs Male Smokers lolipop LRP1B
+
+```{r}
+lollipopPlot2(m1 =MAF_smokers_female, m1_name= "Female Smokers", m2 = MAF_smokers_male, m2_name = "Male Smokers", gene = "LRP1B")
+
+```
+
+Genomic Analysis of Female non Smokers vs Male non Smokers lolipop EGFR
+
+```{r}
+lollipopPlot2(m1 =MAF_non_smokers_female, m1_name= "Female Non-Smokers", m2 = MAF_non_smokers_male, m2_name = "Male Non-Smokers", gene = "EGFR")
+
+```
+
+
+
+Genomic Analysis of Female Smokers vs Male  Smokers Coonco
+
+```{r}
+non_smokers_female <- MAF_non_smokers@clinical.data$Tumor_Sample_Barcode[MAF_non_smokers@clinical.data$gender == "FEMALE"]
+non_smokers_male <- MAF_non_smokers@clinical.data$Tumor_Sample_Barcode[MAF_non_smokers@clinical.data$gender == "MALE"]
+MAF_non_smokers_female = subsetMaf(maf = maf_object, tsb = non_smokers_female)
+MAF_non_smokers_male = subsetMaf(maf = maf_object, tsb = non_smokers_male)
+coOncoplot(m1 = MAF_non_smokers_female, m2 =MAF_non_smokers_male, m1Name = "Female  Non-Smokers", m2Name = "Male  Non-Smokers")
+```
+female smokers vs non
+
+```{r}
+coOncoplot(m1 = MAF_non_smokers_female, m2 =MAF_smokers_female, m1Name = "Female  Non-Smokers", m2Name = "Female Smokers")
+```
+
+male smokers vs non
+
+```{r}
+coOncoplot(m1 = MAF_non_smokers_male, m2 =MAF_smokers_male, m1Name = "Male  Non-Smokers", m2Name = "Male Smokers")
+
+```
+
+# ===================================================
+# TCGA-LUAD Transcriptomic Analysis
+# DESeq2: Heavy vs Never/Light Smokers
+# Comparisons:
+#   1. Overall: Heavy vs Never/Light Smokers
+#   2. Female: Heavy vs Never/Light Smokers
+#   3. Male: Heavy vs Never/Light Smokers
+#   4. Female Never/Light Smokers vs Male Never/Light Smokers
+#   5. Female Heavy Smokers vs Male Heavy Smokers
+# Covariates: gender + age_at_diagnosis + vital_status
+# ===================================================
+
+```{r}
+knitr::opts_knit$set(root.dir = normalizePath("/home1/kwang895/490_cluster/analysis_data"))
+```
+
+```{r}
+if (!require("knitr", quietly = TRUE))
+install.packages("knitr")
+if (!require("BiocManager", quietly = TRUE))
+install.packages("BiocManager")
+BiocManager::install(version = "3.21")
+if (!require("TCGAbiolinks", quietly = TRUE))
+BiocManager::install("TCGAbiolinks")
+if (!require("maftools", quietly = TRUE))
+BiocManager::install("maftools")
+```
+
+```{r}
+library(BiocManager)
+library(TCGAbiolinks)
+library(maftools)
+```
+
+# Clinical data download
+```{r}
+clin_query <- GDCquery(project = "TCGA-LUAD",
+data.category = "Clinical",
+data.type = "Clinical Supplement",
+data.format = 'BCR Biotab')
+#GDCdownload(clin_query)
+clinical.BCRtab.all <- GDCprepare(clin_query)
+clinic <- clinical.BCRtab.all$clinical_patient_luad[-c(1,2),]
+```
+
+```{r}
+colnames(clinic)[ colnames(clinic) == "bcr_patient_barcode" ] <- "Tumor_Sample_Barcode"
+
+write.csv(clinic, "/home1/kwang895/490_cluster/analysis_data/luad_clinical_data.csv", row.names=FALSE)
+```
+
+# Genetics data download
+```{r}
+clinical <- read.csv("/home1/kwang895/490_cluster/analysis_data/luad_clinical_data.csv")
+
+colnames(clinical)[colnames(clinical) == "bcr_patient_barcode"] <- "Tumor_Sample_Barcode"
+
+maf_query <- GDCquery(
+  project = "TCGA-LUAD",
+  data.category = "Simple Nucleotide Variation",
+  access = "open",
+  data.type = "Masked Somatic Mutation",
+  workflow.type = "Aliquot Ensemble Somatic Variant Merging and Masking"
+)
+
+#GDCdownload(maf_query)
+
+maf <- GDCprepare(maf_query)
+
+maf_object <- read.maf(maf = maf,
+                       clinicalData = clinical,
+                       isTCGA = TRUE) 
+```
+
+# Transcriptomics data download
+```{r}
+rna_query <- GDCquery(project ="TCGA-LUAD",
+                      data.category = "Transcriptome Profiling",
+                      data.type = "Gene Expression Quantification",
+                      workflow.type = "STAR - Counts")
+
+#GDCdownload(rna_query)
+
+rna_se <- GDCprepare(rna_query)
+```
+
+```{r}
+table(rna_se@colData$gender)
+```
+
+
+# Epigenomics data download
+```{r}
+meth_query <- GDCquery(project = "TCGA-LUAD",
+                  data.category = "DNA Methylation",
+                  data.type = "Methylation Beta Value",
+                  platform = "Illumina Human Methylation 450",
+                  data.format = "Dataframe")
+
+#GDCdownload(meth_query, files.per.chunk = 10)
+
+methylation450 <- GDCprepare(meth_query)
+```
+
+# Clinical data analysis
+# For the LUAD clinical data in the table "clinic", there are two columns relevant to our topic, tobacco_smoking_history_indicator (1) and tobacco_smoking_pack_years_smoked (2). When the row has the value '1' in (1), the corresponding value in (2) is definitely 'Not Available', and we want to change these 'Not Available' into '0' which means 'non-smokers'. For the rows with 'Not Available' left after this step, they should be marked as empty. Based on the process described, we want to create a new column contains the updated values in (2).
+```{r}
+# Create new column starting with original pack years values
+clinic$pack_years_cleaned <- clinic$tobacco_smoking_pack_years_smoked
+
+# Step 1: Where smoking history == '1' (non-smoker), set 'Not Available' to '0'
+nonsmoker_mask <- clinic$tobacco_smoking_history_indicator == 1
+clinic$pack_years_cleaned[nonsmoker_mask & 
+                          clinic$pack_years_cleaned == "[Not Available]"] <- 0
+
+# Step 2: Any remaining 'Not Available' → NA (empty)
+clinic$pack_years_cleaned[clinic$pack_years_cleaned == "[Not Available]"] <- NA
+
+# Convert to numeric
+clinic$pack_years_cleaned <- as.numeric(clinic$pack_years_cleaned)
+```
+
+```{r}
+colnames(clinic)
+table(clinic$pack_years_cleaned)
+```
+
+```{r}
+colnames(clinic)[colnames(clinic) == ""]
+clinic <- clinic[, colnames(clinic) != ""]
+```
+
+
+# For each row, the value at the column 'gender' should be 'MALE' or 'FEMALE'. We first want to use the filter out the rows with 'NA' at 'pack_years_cleaned', then we create a mask for the 'gender' column. We want to plot the distribution (histogram and boxplot) of 'pack_years_cleaned' for each gender and compare them, using the masks we make for each gender saparately. There are many other columns except the ones we mentioned, but we only focused on 'gender' and 'pack_years_cleaned'.
+```{r}
+# Filter out rows with NA in pack_years_cleaned
+clinic_clean <- clinic[!is.na(clinic$pack_years_cleaned), ]
+
+# Create gender masks
+male_mask   <- clinic_clean$gender == "MALE"
+female_mask <- clinic_clean$gender == "FEMALE"
+
+# Extract pack years for each gender using masks
+pack_years_male   <- clinic_clean$pack_years_cleaned[male_mask]
+pack_years_female <- clinic_clean$pack_years_cleaned[female_mask]
+
+# Histogram
+par(mfrow = c(1, 2))
+
+hist(pack_years_male,
+     main = "Pack Years — Male",
+     xlab = "Pack Years Smoked",
+     ylab = "Count",
+     col  = "#4575b4",
+     breaks = 20)
+
+hist(pack_years_female,
+     main = "Pack Years — Female",
+     xlab = "Pack Years Smoked",
+     ylab = "Count",
+     col  = "#d73027",
+     breaks = 20)
+
+par(mfrow = c(1, 1))
+
+# Boxplot
+boxplot(pack_years_male, pack_years_female,
+        names  = c("MALE", "FEMALE"),
+        col    = c("#4575b4", "#d73027"),
+        main   = "Pack Years Smoked by Gender",
+        xlab   = "Gender",
+        ylab   = "Pack Years Smoked")
+```
+# ===================================================
+# TCGA-LUAD Transcriptomic Analysis
+# DESeq2: Heavy (>40 PY) vs Never/Light (≤20 PY)
+# Covariates: gender + age_at_diagnosis + vital_status
+# ===================================================
+
+```{r}
+library(TCGAbiolinks)
+library(DESeq2)
+library(SummarizedExperiment)
+library(ggplot2)
+library(ggrepel)
+```
+
+```{r}
+# ===================================================
+# Step 1: Extract data, maintain row/column alignment
+# ===================================================
+rna_genes <- as.data.frame(rowData(rna_se))
+
+# Extract counts as numeric matrix
+rna_counts_raw <- assay(rna_se, "unstranded")
+
+rna_counts <- matrix(as.numeric(rna_counts_raw),
+                     nrow = nrow(rna_counts_raw),
+                     ncol = ncol(rna_counts_raw))
+rownames(rna_counts) <- rownames(rna_counts_raw)
+colnames(rna_counts) <- colnames(rna_counts_raw)
+rna_counts <- as.data.frame(rna_counts)
+
+# Extract clinical data, rownames are full sample barcodes
+rna_clinical <- as.data.frame(colData(rna_se))
+
+# Verify row/column alignment
+stopifnot(all(colnames(rna_counts) == rownames(rna_clinical)))
+
+# ===================================================
+# Step 2: Remove duplicates + merge pack_years_cleaned
+# ===================================================
+
+# Keep tumor samples only (positions 14-15 of barcode == "01")
+tumor_mask   <- substr(rownames(rna_clinical), 14, 15) == "01"
+rna_clinical <- rna_clinical[tumor_mask, ]
+rna_counts   <- rna_counts[, tumor_mask]
+
+# Keep only the first sample per patient to remove duplicates
+patient_barcodes <- substr(rownames(rna_clinical), 1, 12)
+unique_mask      <- !duplicated(patient_barcodes)
+rna_clinical     <- rna_clinical[unique_mask, ]
+rna_counts       <- rna_counts[, unique_mask]
+
+# Set patient barcode as rownames/colnames
+rna_clinical$patient_barcode <- substr(rownames(rna_clinical), 1, 12)
+rownames(rna_clinical)        <- rna_clinical$patient_barcode
+colnames(rna_counts)          <- rna_clinical$patient_barcode
+
+cat("Samples after deduplication:", nrow(rna_clinical), "\n")
+
+# Merge pack_years_cleaned from clinic
+clinic$bcr_patient_barcode <- substr(clinic$Tumor_Sample_Barcode, 1, 12)
+
+rna_clinical <- merge(
+  rna_clinical,
+  clinic[, c("bcr_patient_barcode", "pack_years_cleaned")],
+  by.x = "patient_barcode",
+  by.y = "bcr_patient_barcode",
+  all.x = TRUE
+)
+rownames(rna_clinical) <- rna_clinical$patient_barcode
+
+# Align rna_counts columns to rna_clinical rows
+rna_counts <- rna_counts[, rownames(rna_clinical)]
+
+cat("Samples after merge:", nrow(rna_clinical), "\n")
+cat("Non-NA pack_years_cleaned:", sum(!is.na(rna_clinical$pack_years_cleaned)), "\n")
+
+# ===================================================
+# Step 3: Create grouping variable and filter samples
+# ===================================================
+rna_clinical$gender <- toupper(rna_clinical$gender)
+
+rna_clinical$pack_year_group <- ifelse(
+  is.na(rna_clinical$pack_years_cleaned), NA,
+  ifelse(rna_clinical$pack_years_cleaned == 0,        "never",
+  ifelse(rna_clinical$pack_years_cleaned <= 20,        "light",
+  ifelse(rna_clinical$pack_years_cleaned <= 40,        "moderate",
+                                                        "heavy"))))
+
+# Keep only heavy (>40) vs never+light (<=20), drop moderate and NA
+py_mask <- !is.na(rna_clinical$pack_year_group) &
+            rna_clinical$pack_year_group %in% c("heavy", "light", "never")
+
+covariate_mask <- !is.na(rna_clinical$gender) &
+                  !is.na(rna_clinical$age_at_diagnosis) &
+                  !is.na(rna_clinical$vital_status)
+
+final_mask   <- py_mask & covariate_mask
+cat("Samples passing final filter:", sum(final_mask), "\n")
+
+rna_clinical <- rna_clinical[final_mask, ]
+rna_counts   <- rna_counts[, final_mask]
+
+# Binary grouping: low = base group
+rna_clinical$py_binary <- factor(
+  ifelse(rna_clinical$pack_year_group == "heavy", "high", "low"),
+  levels = c("low", "high")
+)
+
+rna_clinical$gender           <- factor(rna_clinical$gender)
+rna_clinical$vital_status     <- factor(rna_clinical$vital_status)
+rna_clinical$age_at_diagnosis <- as.numeric(rna_clinical$age_at_diagnosis)
+
+# ===================================================
+# Step 4: Filter low-expression genes (total count < 20)
+# ===================================================
+count_filter        <- rowSums(rna_counts) >= 20
+rna_counts_filtered <- rna_counts[count_filter, ]
+rna_genes_filtered  <- rna_genes[count_filter, ]
+
+cat("Genes after filtering:", nrow(rna_counts_filtered), "\n")
+cat("Final sample count:",    ncol(rna_counts_filtered), "\n")
+```
+
+
+```{r}
+# ===================================================
+# Step 5: DESeq2
+# ===================================================
+dds <- DESeqDataSetFromMatrix(
+  countData = round(rna_counts_filtered),
+  colData   = rna_clinical,
+  design    = ~ gender + age_at_diagnosis + vital_status + py_binary
+)
+
+dds     <- DESeq(dds)
+```
+
+```{r}
+results <- as.data.frame(results(dds,
+             contrast = c("py_binary", "high", "low")))
+results$gene_name <- rna_genes_filtered$gene_name
+```
+
+```{r}
+# Threshold: padj < 0.05 and |log2FoldChange| > 1
+results_sig <- results[!is.na(results$padj) &
+                        !is.na(results$log2FoldChange) &
+                        results$padj < 0.05 &
+                        abs(results$log2FoldChange) > 1, ]
+
+write.csv(results,     "luad_deseq2_results.csv")
+write.csv(results_sig, "luad_deseq2_results_significant.csv")
+
+cat("Total significant DEGs:", nrow(results_sig), "\n")
+cat("Upregulated in heavy smokers:",
+    sum(results_sig$log2FoldChange > 1, na.rm = TRUE), "\n")
+cat("Downregulated in heavy smokers:",
+    sum(results_sig$log2FoldChange < -1, na.rm = TRUE), "\n")
+```
+
+```{r}
+# Define output directory
+plot_dir <- "/home1/kwang895/490_cluster/analysis_data/final_project_plots"
+```
+
+```{r}
+# ===================================================
+# Step 6: Volcano Plot
+# ===================================================
+
+# Update genes of interest based on actual transcriptomic signals
+# LRP1B is the only GOI with significant transcriptomic signal
+# Other GOIs (EGFR, TP53, KRAS, etc.) are retained for narrative purpose
+# — their non-significance at expression level supports the hypothesis that
+# smoking affects these genes primarily through mutation selection, not expression
+
+# Find actual top significant DEGs from results
+top_sig  <- results[!is.na(results$padj) &
+                     results$padj < 0.05 &
+                     abs(results$log2FoldChange) > 1, ]
+top_sig  <- top_sig[order(top_sig$padj), ]
+
+# Take top 5 upregulated and top 5 downregulated by padj
+top_up   <- head(top_sig[top_sig$log2FoldChange >  1, "gene_name"], 5)
+top_down <- head(top_sig[top_sig$log2FoldChange < -1, "gene_name"], 5)
+
+cat("Top upregulated DEGs:\n");   print(top_up)
+cat("Top downregulated DEGs:\n"); print(top_down)
+
+# Final genes of interest: significant GOI + narrative GOI + top DEGs
+genes_of_interest <- c(
+  # Only GOI with significant transcriptomic signal
+  "LRP1B",    # padj = 0.023 overall, 0.001 in female
+
+  # Genomic GOIs retained for narrative — non-significance in expression
+  # supports mutation-driven rather than expression-driven smoking effects
+  "EGFR", "TP53", "KRAS", "SCGB1A1", "TRIM27",
+
+  # Top actual DEGs from this analysis
+  top_up, top_down
+)
+
+results$label <- ifelse(results$gene_name %in% genes_of_interest,
+                         results$gene_name, NA)
+
+results$significance <- "Not Significant"
+results$significance[!is.na(results$padj) &
+                      results$padj < 0.05 &
+                      results$log2FoldChange >  1] <- "Upregulated"
+results$significance[!is.na(results$padj) &
+                      results$padj < 0.05 &
+                      results$log2FoldChange < -1] <- "Downregulated"
+results$significance <- factor(results$significance,
+                                levels = c("Upregulated",
+                                           "Downregulated",
+                                           "Not Significant"))
+
+cols <- c("Upregulated"     = "#d73027",
+          "Downregulated"   = "#4575b4",
+          "Not Significant" = "grey70")
+
+ggplot(results, aes(x = log2FoldChange,
+                    y = -log10(padj),
+                    colour = significance,
+                    label  = label)) +
+  geom_point(alpha = 0.4, size = 0.8) +
+  scale_colour_manual(values = cols) +
+  geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+  geom_hline(yintercept = -log10(0.05),
+             colour = "#990000", linetype = "dashed") +
+  geom_text_repel(size = 3, max.overlaps = 20, na.rm = TRUE,
+                colour = "black",
+                bg.color = "white",
+                bg.r = 0.15) +
+  xlab("log2 Fold Change (High vs Low Pack-Years)") +
+  ylab("-log10 adjusted p-value") +
+  ggtitle("DEGs: Heavy Smokers vs Never/Light Smokers in TCGA-LUAD",
+          subtitle = "Controlling for sex, age, and vital status") +
+  theme_bw() +
+  theme(legend.title = element_blank())
+#ggsave(file.path(plot_dir, "01_volcano_overall_heavy_vs_low.png"),
+#       width = 8, height = 6, dpi = 300)
+```
+```{r}
+# ===================================================
+# Step 7a: Sex-stratified subgroup analysis
+# ===================================================
+
+# --- Female ---
+rna_clinical_f <- rna_clinical[rna_clinical$gender == "FEMALE", ]
+rna_counts_f   <- rna_counts_filtered[, rownames(rna_clinical_f)]
+
+dds_f     <- DESeqDataSetFromMatrix(
+               countData = round(rna_counts_f),
+               colData   = rna_clinical_f,
+               design    = ~ age_at_diagnosis + vital_status + py_binary)
+dds_f     <- DESeq(dds_f)
+results_f <- as.data.frame(results(dds_f,
+               contrast = c("py_binary", "high", "low")))
+results_f$gene_name <- rna_genes_filtered$gene_name
+write.csv(results_f, "luad_deseq2_female.csv")
+```
+
+```{r}
+# --- Male ---
+rna_clinical_m <- rna_clinical[rna_clinical$gender == "MALE", ]
+rna_counts_m   <- rna_counts_filtered[, rownames(rna_clinical_m)]
+
+dds_m     <- DESeqDataSetFromMatrix(
+               countData = round(rna_counts_m),
+               colData   = rna_clinical_m,
+               design    = ~ age_at_diagnosis + vital_status + py_binary)
+dds_m     <- DESeq(dds_m)
+results_m <- as.data.frame(results(dds_m,
+               contrast = c("py_binary", "high", "low")))
+results_m$gene_name <- rna_genes_filtered$gene_name
+write.csv(results_m, "luad_deseq2_male.csv")
+```
+
+```{r}
+# --- Check all genes of interest ---
+for (gene in genes_of_interest) {
+  cat("\n", gene, "— overall:\n")
+  row <- results[results$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row) > 0) row else "Not found")
+  
+  cat(gene, "— female:\n")
+  row_f <- results_f[results_f$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row_f) > 0) row_f else "Not found")
+  
+  cat(gene, "— male:\n")
+  row_m <- results_m[results_m$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row_m) > 0) row_m else "Not found")
+}
+```
+
+```{r}
+# ===================================================
+# Step 7b: Volcano plots for sex-stratified results
+# ===================================================
+
+plot_volcano <- function(res, title) {
+  res$label <- ifelse(res$gene_name %in% genes_of_interest,
+                       res$gene_name, NA)
+  
+  res$significance <- "Not Significant"
+  res$significance[!is.na(res$padj) &
+                    res$padj < 0.05 &
+                    res$log2FoldChange >  1] <- "Upregulated"
+  res$significance[!is.na(res$padj) &
+                    res$padj < 0.05 &
+                    res$log2FoldChange < -1] <- "Downregulated"
+  res$significance <- factor(res$significance,
+                              levels = c("Upregulated",
+                                         "Downregulated",
+                                         "Not Significant"))
+  
+  cols <- c("Upregulated"     = "#d73027",
+            "Downregulated"   = "#4575b4",
+            "Not Significant" = "grey70")
+  
+  ggplot(res, aes(x = log2FoldChange,
+                  y = -log10(padj),
+                  colour = significance,
+                  label  = label)) +
+    geom_point(alpha = 0.4, size = 0.8) +
+    scale_colour_manual(values = cols) +
+    geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+    geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+    geom_hline(yintercept = -log10(0.05),
+               colour = "#990000", linetype = "dashed") +
+    geom_text_repel(size = 3, max.overlaps = 20, na.rm = TRUE,
+                colour = "black",
+                bg.color = "white",
+                bg.r = 0.15) +
+    xlab("log2 Fold Change (High vs Low Pack-Years)") +
+    ylab("-log10 adjusted p-value") +
+    ggtitle(title,
+            subtitle = "Controlling for age and vital status") +
+    theme_bw() +
+    theme(legend.title = element_blank())
+}
+
+# Female volcano plot
+p_female <- plot_volcano(results_f,
+                          "DEGs: Heavy vs Never/Light Smokers — Female LUAD")
+print(p_female)
+#ggsave(file.path(plot_dir, "02_volcano_female_heavy_vs_low.png"),
+#       plot = p_female, width = 8, height = 6, dpi = 300)
+
+# Male volcano plot
+p_male <- plot_volcano(results_m,
+                        "DEGs: Heavy vs Never/Light Smokers — Male LUAD")
+print(p_male)
+#ggsave(file.path(plot_dir, "03_volcano_male_heavy_vs_low.png"),
+#       plot = p_male, width = 8, height = 6, dpi = 300)
+```
+```{r}
+# ===================================================
+# Step 7c: Female Heavy vs Male Heavy Smokers
+# ===================================================
+
+# Filter to heavy smokers only
+heavy_mask     <- rna_clinical$pack_year_group == "heavy"
+rna_clinical_h <- rna_clinical[heavy_mask, ]
+rna_counts_h   <- rna_counts_filtered[, rownames(rna_clinical_h)]
+
+# Male = base group
+rna_clinical_h$gender <- factor(rna_clinical_h$gender,
+                                  levels = c("MALE", "FEMALE"))
+
+dds_h     <- DESeqDataSetFromMatrix(
+               countData = round(rna_counts_h),
+               colData   = rna_clinical_h,
+               design    = ~ age_at_diagnosis + vital_status + gender)
+dds_h     <- DESeq(dds_h)
+results_h <- as.data.frame(results(dds_h,
+               contrast = c("gender", "FEMALE", "MALE")))
+results_h$gene_name <- rna_genes_filtered$gene_name
+write.csv(results_h, "luad_deseq2_heavy_female_vs_male.csv")
+```
+
+```{r}
+# Check genes of interest
+
+for (gene in genes_of_interest) {
+  cat("\n", gene, "— female heavy vs male heavy:\n")
+  row_h <- results_h[results_h$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row_h) > 0) row_h else "Not found")
+}
+
+# Volcano plot
+results_h$label <- ifelse(results_h$gene_name %in% genes_of_interest,
+                            results_h$gene_name, NA)
+
+results_h$significance <- "Not Significant"
+results_h$significance[!is.na(results_h$padj) &
+                         results_h$padj < 0.05 &
+                         results_h$log2FoldChange >  1] <- "Upregulated in Female"
+results_h$significance[!is.na(results_h$padj) &
+                         results_h$padj < 0.05 &
+                         results_h$log2FoldChange < -1] <- "Upregulated in Male"
+results_h$significance <- factor(results_h$significance,
+                                   levels = c("Upregulated in Female",
+                                              "Upregulated in Male",
+                                              "Not Significant"))
+
+cols_h <- c("Upregulated in Female" = "#d73027",
+             "Upregulated in Male"   = "#4575b4",
+             "Not Significant"       = "grey70")
+
+ggplot(results_h, aes(x = log2FoldChange,
+                       y = -log10(padj),
+                       colour = significance,
+                       label  = label)) +
+  geom_point(alpha = 0.4, size = 0.8) +
+  scale_colour_manual(values = cols_h) +
+  geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+  geom_hline(yintercept = -log10(0.05),
+             colour = "#990000", linetype = "dashed") +
+  geom_text_repel(size = 3, max.overlaps = 20, na.rm = TRUE,
+                  colour = "black",
+                  bg.color = "white",
+                  bg.r = 0.15) +
+  xlab("log2 Fold Change (Female vs Male Heavy Smokers)") +
+  ylab("-log10 adjusted p-value") +
+  ggtitle("DEGs: Female vs Male Heavy Smokers in TCGA-LUAD",
+          subtitle = "Restricted to heavy smokers (>40 PY), controlling for age and vital status") +
+  theme_bw() +
+  theme(legend.title = element_blank())
+#ggsave(file.path(plot_dir, "04_volcano_female_heavy_vs_male_heavy.png"),
+#       width = 16, height = 10, dpi = 300)
+```
+
+
+# ===================================================
+# TCGA-LUAD Epigenomic Analysis
+# Differential Methylation: Heavy vs Never/Light Smokers
+# Comparisons:
+#   1. Overall: Heavy vs Never/Light Smokers
+#   2. Female: Heavy vs Never/Light Smokers
+#   3. Male: Heavy vs Never/Light Smokers
+#   4. Female Never/Light Smokers vs Male Never/Light Smokers
+#   5. Female Heavy Smokers vs Male Heavy Smokers
+# ===================================================
+
+```{r}
+knitr::opts_knit$set(root.dir = normalizePath("/home1/kwang895/490_cluster/analysis_data"))
+```
+
+```{r}
+library(TCGAbiolinks)
+library(limma)
+library(SummarizedExperiment)
+library(ggplot2)
+library(ggrepel)
+```
+
+```{r}
+# Define output directory
+plot_dir <- "/home1/kwang895/490_cluster/analysis_data/final_project_plots"
+```
+
+# Epigenomics data download
+```{r}
+# ===================================================
+# Step 1: Download & Prepare
+# ===================================================
+meth_query <- GDCquery(project = "TCGA-LUAD",
+                  data.category = "DNA Methylation",
+                  data.type = "Methylation Beta Value",
+                  platform = "Illumina Human Methylation 450",
+                  data.format = "Dataframe")
+
+#GDCdownload(meth_query, files.per.chunk = 10)
+
+methylation450 <- GDCprepare(meth_query)
+```
+
+```{r}
+# Extract components
+methylation_clinical <- as.data.frame(methylation450@colData)
+betas     <- as.data.frame(methylation450@assays@data@listData)
+cpg_sites <- as.data.frame(methylation450@rowRanges@elementMetadata)
+
+# Filter CpG sites: remove multi-gene, intergenic, NA, and incomplete rows
+site_mask <- !grepl('-', cpg_sites$gene) &
+             !grepl(';', cpg_sites$gene) &
+             !is.na(cpg_sites$gene) &
+             complete.cases(betas)
+betas     <- betas[site_mask, ]
+cpg_sites <- cpg_sites[site_mask, ]
+```
+
+```{r}
+# Save to CSV
+# Remove list-type columns before saving
+column_mask <- sapply(methylation_clinical, function(x) !is.list(x))
+methylation_clinical <- methylation_clinical[, column_mask]
+
+write.csv(methylation_clinical, "luad_methylation_clinical.csv")
+write.csv(betas,                "luad_methylation_betas.csv")
+write.csv(cpg_sites,            "luad_methylation_cpg_sites.csv")
+```
+
+```{r}
+# ---- Load from CSV if reopening session ----
+methylation_clinical <- read.csv("luad_methylation_clinical.csv", row.names = 1)
+betas     <- read.csv("luad_methylation_betas.csv",     row.names = 1)
+cpg_sites <- read.csv("luad_methylation_cpg_sites.csv", row.names = 1)
+```
+
+```{r}
+# ===================================================
+# Step 2: Clean + merge pack_years_cleaned
+# ===================================================
+
+# Keep tumor samples only (positions 14-15 of barcode == "01")
+tumor_mask           <- substr(rownames(methylation_clinical), 14, 15) == "01"
+methylation_clinical <- methylation_clinical[tumor_mask, ]
+betas                <- betas[, tumor_mask]
+
+# Deduplicate: keep first sample per patient
+patient_barcodes     <- substr(rownames(methylation_clinical), 1, 12)
+unique_mask          <- !duplicated(patient_barcodes)
+methylation_clinical <- methylation_clinical[unique_mask, ]
+betas                <- betas[, unique_mask]
+
+# Set patient barcode as rownames/colnames
+methylation_clinical$patient_barcode <- substr(rownames(methylation_clinical), 1, 12)
+rownames(methylation_clinical)        <- methylation_clinical$patient_barcode
+colnames(betas)                       <- methylation_clinical$patient_barcode
+
+cat("Samples after deduplication:", nrow(methylation_clinical), "\n")
+
+# Rebuild bcr_patient_barcode from Tumor_Sample_Barcode
+clinic$bcr_patient_barcode <- substr(clinic$Tumor_Sample_Barcode, 1, 12)
+
+# Merge pack_years_cleaned from clinic
+methylation_clinical <- merge(
+  methylation_clinical,
+  clinic[, c("bcr_patient_barcode", "pack_years_cleaned")],
+  by.x = "patient_barcode",
+  by.y = "bcr_patient_barcode",
+  all.x = TRUE
+)
+rownames(methylation_clinical) <- methylation_clinical$patient_barcode
+betas <- betas[, rownames(methylation_clinical)]
+
+cat("Samples after merge:", nrow(methylation_clinical), "\n")
+cat("Non-NA pack_years_cleaned:",
+    sum(!is.na(methylation_clinical$pack_years_cleaned)), "\n")
+```
+
+```{r}
+# ===================================================
+# Step 3: Create grouping variable and filter
+# ===================================================
+methylation_clinical$gender <- toupper(methylation_clinical$gender)
+
+methylation_clinical$pack_year_group <- ifelse(
+  is.na(methylation_clinical$pack_years_cleaned), NA,
+  ifelse(methylation_clinical$pack_years_cleaned == 0,        "never",
+  ifelse(methylation_clinical$pack_years_cleaned <= 20,        "light",
+  ifelse(methylation_clinical$pack_years_cleaned <= 40,        "moderate",
+                                                                "heavy"))))
+
+# Keep only heavy vs never+light, drop moderate and NA
+py_mask <- !is.na(methylation_clinical$pack_year_group) &
+            methylation_clinical$pack_year_group %in% c("heavy", "light", "never")
+
+covariate_mask <- !is.na(methylation_clinical$gender) &
+                  !is.na(methylation_clinical$age_at_diagnosis) &
+                  !is.na(methylation_clinical$vital_status)
+
+final_mask           <- py_mask & covariate_mask
+methylation_clinical <- methylation_clinical[final_mask, ]
+betas_clean          <- betas[, final_mask]
+
+# Binary grouping: low = base group
+methylation_clinical$is_heavy <- ifelse(
+  methylation_clinical$pack_year_group == "heavy", TRUE, FALSE)
+
+methylation_clinical$gender       <- factor(methylation_clinical$gender)
+methylation_clinical$vital_status <- factor(methylation_clinical$vital_status)
+methylation_clinical$age_at_diagnosis <- as.numeric(
+  methylation_clinical$age_at_diagnosis)
+
+cat("Samples passing final filter:", ncol(betas_clean), "\n")
+print(table(methylation_clinical$pack_year_group, methylation_clinical$gender))
+```
+
+```{r}
+# ===================================================
+# Step 4: M-value transformation + limma (Overall)
+# ===================================================
+
+# M-value = log2(beta / (1 - beta)), centered at 0, more statistically appropriate
+# This step takes a few minutes
+mval <- t(apply(betas_clean, 1, function(x) log2(x / (1 - x))))
+
+design <- model.matrix(~ gender + age_at_diagnosis + vital_status + is_heavy,
+                        data = methylation_clinical)
+fit    <- lmFit(mval, design)
+fit2   <- eBayes(fit)
+
+# BH (Benjamini-Hochberg) correction is used throughout as it provides better
+# power than BY while still controlling false discovery rate across ~400k CpG sites
+meth_results <- data.frame(
+  foldchange = fit[["coefficients"]][, "is_heavyTRUE"],
+  logPvalue  = -log10(p.adjust(fit2[["p.value"]][, "is_heavyTRUE"],
+                                method = 'BH')),
+  gene_name  = cpg_sites$gene
+)
+
+write.csv(meth_results, "luad_methylation_results.csv")
+```
+
+```{r}
+# ===================================================
+# Step 5: Overall Methylation Volcano Plot
+# ===================================================
+
+# Priority genes from research plan
+meth_genes_of_interest <- c(
+  # Primary genes
+  "BTNL8",    # strongest transcriptomic hit — check for epigenetic silencing
+  "LRP1B",    # sex-specific transcriptomic signal + genomic mutation signal
+  "SCGB1A1",  # strongest literature support for smoking hypermethylation (Hammouz et al.)
+  "TRIM27",   # strongest epigenetic-smoking interaction model in NSCLC (Ji et al.)
+
+  # Secondary genes
+  "SBSN",     # strongest upregulated gene overall (-log10 p ≈ 13)
+  "ISM2",     # most significant upregulated gene in female-stratified plot
+  "ELANE",    # consistently downregulated — immune microenvironment remodeling (Lu et al.)
+  "SULT1B1",  # consistently downregulated — tobacco carcinogen metabolism
+  "GDPD2",    # downregulated overall and male, possible sex-modified signal
+
+  # Supplementary — genomic-transcriptomic discordance story
+  "EGFR",     # 41% → 8% mutation shift, no transcriptomic significance
+  "TP53",     # 42% → 49% mutation shift, no transcriptomic significance
+  "KRAS"      # dose-response with pack-years (Wang et al.), no expression signal
+)
+```
+
+```{r}
+# Label only the most significant CpG site per gene to avoid cluttering the plot
+meth_results$label <- NA
+for (gene in meth_genes_of_interest) {
+  gene_rows <- which(meth_results$gene_name == gene)
+  if (length(gene_rows) > 0) {
+    best_row <- gene_rows[which.max(meth_results$logPvalue[gene_rows])]
+    meth_results$label[best_row] <- gene
+  }
+}
+
+# Threshold set at logPvalue > 1 (padj < 0.1) given weak overall methylation signal
+# after controlling for sex, age, and vital status across 236 samples
+meth_results$significance <- "Not Significant"
+meth_results$significance[meth_results$logPvalue > 1 &
+                            meth_results$foldchange >  1] <- "Hypermethylated in Heavy"
+meth_results$significance[meth_results$logPvalue > 1 &
+                            meth_results$foldchange < -1] <- "Hypomethylated in Heavy"
+meth_results$significance <- factor(meth_results$significance,
+                                     levels = c("Hypermethylated in Heavy",
+                                                "Hypomethylated in Heavy",
+                                                "Not Significant"))
+
+cols_meth <- c("Hypermethylated in Heavy" = "#d73027",
+               "Hypomethylated in Heavy"  = "#4575b4",
+               "Not Significant"          = "grey70")
+```
+
+```{r}
+ggplot(meth_results, aes(x = foldchange,
+                          y = logPvalue,
+                          colour = significance,
+                          label  = label)) +
+  geom_point(alpha = 0.4, size = 1.2) +
+  scale_colour_manual(values = cols_meth) +
+  geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+  geom_hline(yintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_text_repel(size = 3.5, max.overlaps = 20, na.rm = TRUE,
+                  colour = "black", bg.color = "white", bg.r = 0.15,
+                  box.padding = 0.5, point.padding = 0.3) +
+  xlab("Fold Change (Heavy vs Never/Light Smokers)") +
+  ylab("-log10 adjusted p-value") +
+  ggtitle("Differential Methylation: Heavy vs Never/Light Smokers in TCGA-LUAD",
+          subtitle = "Controlling for sex, age, and vital status") +
+  theme_bw() +
+  theme(legend.title  = element_blank(),
+        axis.title    = element_text(size = 13),
+        axis.text     = element_text(size = 11),
+        plot.title    = element_text(size = 14),
+        plot.subtitle = element_text(size = 11),
+        legend.text   = element_text(size = 11))
+#ggsave(file.path(plot_dir, "05_methylation_volcano_overall.png"),
+#       width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# ===================================================
+# Step 6: Sex-stratified methylation analysis
+# ===================================================
+
+# Helper function: run limma on a subset (heavy vs never/light)
+# BH correction and logPvalue > 1 threshold applied consistently
+run_meth_limma <- function(betas_sub, clinical_sub) {
+  mval_sub   <- t(apply(betas_sub, 1, function(x) log2(x / (1 - x))))
+  design_sub <- model.matrix(~ age_at_diagnosis + vital_status + is_heavy,
+                               data = clinical_sub)
+  fit_sub    <- lmFit(mval_sub, design_sub)
+  fit2_sub   <- eBayes(fit_sub)
+  data.frame(
+    foldchange = fit_sub[["coefficients"]][, "is_heavyTRUE"],
+    logPvalue  = -log10(p.adjust(fit2_sub[["p.value"]][, "is_heavyTRUE"],
+                                  method = 'BH')),
+    gene_name  = cpg_sites$gene
+  )
+}
+```
+
+```{r}
+# Helper function: draw methylation volcano plot
+# Labels only the most significant CpG site per gene of interest
+plot_meth_volcano <- function(res, title, subtitle_text,
+                               up_label, down_label) {
+  res$label <- NA
+  for (gene in meth_genes_of_interest) {
+    gene_rows <- which(res$gene_name == gene)
+    if (length(gene_rows) > 0) {
+      best_row <- gene_rows[which.max(res$logPvalue[gene_rows])]
+      res$label[best_row] <- gene
+    }
+  }
+
+  res$significance <- "Not Significant"
+  res$significance[res$logPvalue > 1 & res$foldchange >  1] <- up_label
+  res$significance[res$logPvalue > 1 & res$foldchange < -1] <- down_label
+  res$significance <- factor(res$significance,
+                              levels = c(up_label, down_label,
+                                         "Not Significant"))
+  cols <- c("#d73027", "#4575b4", "grey70")
+  names(cols) <- c(up_label, down_label, "Not Significant")
+
+  ggplot(res, aes(x = foldchange, y = logPvalue,
+                   colour = significance, label = label)) +
+    geom_point(alpha = 0.4, size = 1.2) +
+    scale_colour_manual(values = cols) +
+    geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+    geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+    geom_hline(yintercept =  1, colour = "#990000", linetype = "dashed") +
+    geom_text_repel(size = 3.5, max.overlaps = 20, na.rm = TRUE,
+                    colour = "black", bg.color = "white", bg.r = 0.15,
+                    box.padding = 0.5, point.padding = 0.3) +
+    xlab("Fold Change") +
+    ylab("-log10 adjusted p-value") +
+    ggtitle(title, subtitle = subtitle_text) +
+    theme_bw() +
+    theme(legend.title  = element_blank(),
+          axis.title    = element_text(size = 13),
+          axis.text     = element_text(size = 11),
+          plot.title    = element_text(size = 14),
+          plot.subtitle = element_text(size = 11),
+          legend.text   = element_text(size = 11))
+}
+```
+
+```{r}
+# --- Female: Heavy vs Never/Light ---
+female_mask     <- methylation_clinical$gender == "FEMALE"
+meth_clinical_f <- methylation_clinical[female_mask, ]
+betas_f         <- betas_clean[, female_mask]
+meth_results_f  <- run_meth_limma(betas_f, meth_clinical_f)
+write.csv(meth_results_f, "luad_methylation_results_female.csv")
+
+p_meth_f <- plot_meth_volcano(
+  meth_results_f,
+  title         = "Differential Methylation: Heavy vs Never/Light — Female LUAD",
+  subtitle_text = "Controlling for age and vital status",
+  up_label      = "Hypermethylated in Heavy",
+  down_label    = "Hypomethylated in Heavy")
+print(p_meth_f)
+#ggsave(file.path(plot_dir, "06_methylation_volcano_female.png"),
+#       plot = p_meth_f, width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# --- Male: Heavy vs Never/Light ---
+male_mask       <- methylation_clinical$gender == "MALE"
+meth_clinical_m <- methylation_clinical[male_mask, ]
+betas_m         <- betas_clean[, male_mask]
+meth_results_m  <- run_meth_limma(betas_m, meth_clinical_m)
+write.csv(meth_results_m, "luad_methylation_results_male.csv")
+
+p_meth_m <- plot_meth_volcano(
+  meth_results_m,
+  title         = "Differential Methylation: Heavy vs Never/Light — Male LUAD",
+  subtitle_text = "Controlling for age and vital status",
+  up_label      = "Hypermethylated in Heavy",
+  down_label    = "Hypomethylated in Heavy")
+print(p_meth_m)
+#ggsave(file.path(plot_dir, "07_methylation_volcano_male.png"),
+#       plot = p_meth_m, width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# --- Female Heavy vs Male Heavy ---
+# Restricted to heavy smokers only; male = base group
+heavy_meth_mask  <- methylation_clinical$pack_year_group == "heavy"
+meth_clinical_h  <- methylation_clinical[heavy_meth_mask, ]
+betas_h          <- betas_clean[, heavy_meth_mask]
+
+meth_clinical_h$gender <- factor(meth_clinical_h$gender,
+                                   levels = c("MALE", "FEMALE"))
+
+mval_h   <- t(apply(betas_h, 1, function(x) log2(x / (1 - x))))
+design_h <- model.matrix(~ age_at_diagnosis + vital_status + gender,
+                           data = meth_clinical_h)
+fit_h    <- lmFit(mval_h, design_h)
+fit2_h   <- eBayes(fit_h)
+```
+
+```{r}
+# Positive foldchange = higher methylation in female heavy smokers
+meth_results_h <- data.frame(
+  foldchange = fit_h[["coefficients"]][, "genderFEMALE"],
+  logPvalue  = -log10(p.adjust(fit2_h[["p.value"]][, "genderFEMALE"],
+                                method = 'BH')),
+  gene_name  = cpg_sites$gene
+)
+write.csv(meth_results_h,
+          "luad_methylation_results_heavy_female_vs_male.csv")
+
+p_meth_h <- plot_meth_volcano(
+  meth_results_h,
+  title         = "Differential Methylation: Female vs Male Heavy Smokers in TCGA-LUAD",
+  subtitle_text = "Restricted to heavy smokers (>40 PY), controlling for age and vital status",
+  up_label      = "Hypermethylated in Female",
+  down_label    = "Hypermethylated in Male")
+print(p_meth_h)
+#ggsave(file.path(plot_dir, "08_methylation_volcano_heavy_female_vs_male.png"),
+#       plot = p_meth_h, width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# ===================================================
+# Step 7: Check priority genes across all analyses
+# ===================================================
+analyses <- list(
+  "Overall"              = meth_results,
+  "Female"               = meth_results_f,
+  "Male"                 = meth_results_m,
+  "Female vs Male Heavy" = meth_results_h
+)
+
+for (gene in meth_genes_of_interest) {
+  cat("\n========", gene, "========\n")
+  for (analysis_name in names(analyses)) {
+    res  <- analyses[[analysis_name]]
+    rows <- res[res$gene_name == gene, c("foldchange", "logPvalue")]
+    cat(analysis_name, ":\n")
+    print(if (nrow(rows) > 0) rows else "Not found")
+  }
+}
+```
+
+# ===================================================
+# TCGA-LUAD Clinical Analysis
+# Kaplan-Meier Survival + MAF Survival Plots
+# KM Comparisons:
+#   1. Overall: Heavy vs Never/Light Smokers
+#   2. Female: Heavy vs Never/Light Smokers
+#   3. Male: Heavy vs Never/Light Smokers
+#   4. Female Never/Light Smokers vs Male Never/Light Smokers
+#   5. Female Heavy Smokers vs Male Heavy Smokers
+# ===================================================
+
+```{r}
+knitr::opts_knit$set(root.dir = normalizePath("/home1/kwang895/490_cluster/analysis_data"))
+```
+
+```{r}
+library(survival)
+library(survminer)
+library(maftools)
+```
+
+```{r}
+# Define output directory
+plot_dir <- "/home1/kwang895/490_cluster/analysis_data/final_project_plots"
+```
+
+```{r}
+# Create pack_year_group in clinic
+clinic$pack_years_cleaned <- as.numeric(clinic$pack_years_cleaned)
+
+clinic$pack_year_group <- ifelse(
+  is.na(clinic$pack_years_cleaned), NA,
+  ifelse(clinic$pack_years_cleaned == 0,        "never",
+  ifelse(clinic$pack_years_cleaned <= 20,        "light",
+  ifelse(clinic$pack_years_cleaned <= 40,        "moderate",
+                                                  "heavy"))))
+
+# Create binary smoking group: heavy vs never+light
+clinic$smoking_binary <- ifelse(
+  clinic$pack_year_group == "heavy",                        "Heavy (>40 PY)",
+  ifelse(clinic$pack_year_group %in% c("never", "light"),  "Never/Light (≤20 PY)",
+                                                             NA))
+```
+
+```{r}
+# Build survival time: use death_days_to if dead, last_contact_days_to if alive
+# suppressWarnings() silences the expected NA coercion warning from non-numeric strings
+clinic$death_days_to        <- suppressWarnings(as.numeric(clinic$death_days_to))
+clinic$last_contact_days_to <- suppressWarnings(as.numeric(clinic$last_contact_days_to))
+
+clinic$survival_time <- ifelse(
+  clinic$vital_status == "Dead",
+  clinic$death_days_to,
+  clinic$last_contact_days_to
+)
+
+# Vital status as binary: 1 = Dead, 0 = Alive
+clinic$vital_status_binary <- ifelse(clinic$vital_status == "Dead", 1, 0)
+
+# Capitalize gender for consistency
+clinic$gender <- toupper(clinic$gender)
+
+# Filter to analysis-ready patients
+# Keep only heavy vs never/light, drop moderate and NA
+surv_data <- clinic[!is.na(clinic$smoking_binary) &
+                     !is.na(clinic$survival_time)  &
+                     !is.na(clinic$vital_status)   &
+                     !is.na(clinic$gender), ]
+
+cat("Patients in survival analysis:", nrow(surv_data), "\n")
+print(table(surv_data$smoking_binary, surv_data$gender))
+```
+```{r}
+# ===================================================
+# Step 2: KM Plot — Overall (Heavy vs Never/Light)
+# ===================================================
+surv_obj <- Surv(time  = surv_data$survival_time,
+                 event = surv_data$vital_status_binary)
+
+fit_overall <- survfit(surv_obj ~ smoking_binary, data = surv_data)
+
+p_km_overall <- ggsurvplot(
+  fit_overall,
+  data        = surv_data,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#d73027", "#4575b4"),
+  legend.labs = c("Heavy (>40 PY)", "Never/Light (≤20 PY)"),
+  title       = "Overall Survival: Heavy vs Never/Light Smokers in TCGA-LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_overall)
+
+#png(file.path(plot_dir, "09_KM_overall_heavy_vs_low.png"),
+#    width = 1200, height = 900, res = 150)
+print(p_km_overall)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 3: KM Plot — Female (Heavy vs Never/Light)
+# ===================================================
+surv_data_f <- surv_data[surv_data$gender == "FEMALE", ]
+
+surv_obj_f  <- Surv(time  = surv_data_f$survival_time,
+                     event = surv_data_f$vital_status_binary)
+
+fit_female  <- survfit(surv_obj_f ~ smoking_binary, data = surv_data_f)
+
+p_km_female <- ggsurvplot(
+  fit_female,
+  data        = surv_data_f,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#d73027", "#4575b4"),
+  legend.labs = c("Heavy (>40 PY)", "Never/Light (≤20 PY)"),
+  title       = "Overall Survival: Heavy vs Never/Light Smokers — Female LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_female)
+
+#png(file.path(plot_dir, "10_KM_female_heavy_vs_low.png"),
+#    width = 1200, height = 900, res = 150)
+print(p_km_female)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 4: KM Plot — Male (Heavy vs Never/Light)
+# ===================================================
+surv_data_m <- surv_data[surv_data$gender == "MALE", ]
+
+surv_obj_m  <- Surv(time  = surv_data_m$survival_time,
+                     event = surv_data_m$vital_status_binary)
+
+fit_male    <- survfit(surv_obj_m ~ smoking_binary, data = surv_data_m)
+
+p_km_male   <- ggsurvplot(
+  fit_male,
+  data        = surv_data_m,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#d73027", "#4575b4"),
+  legend.labs = c("Heavy (>40 PY)", "Never/Light (≤20 PY)"),
+  title       = "Overall Survival: Heavy vs Never/Light Smokers — Male LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_male)
+
+#png(file.path(plot_dir, "11_KM_male_heavy_vs_low.png"),
+#    width = 1200, height = 900, res = 150)
+print(p_km_male)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 5: KM Plot — Female Heavy vs Male Heavy
+# ===================================================
+surv_data_h <- surv_data[surv_data$smoking_binary == "Heavy (>40 PY)", ]
+
+surv_obj_h  <- Surv(time  = surv_data_h$survival_time,
+                     event = surv_data_h$vital_status_binary)
+
+fit_heavy_sex <- survfit(surv_obj_h ~ gender, data = surv_data_h)
+
+p_km_heavy_sex <- ggsurvplot(
+  fit_heavy_sex,
+  data        = surv_data_h,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#d73027", "#4575b4"),
+  legend.labs = c("Female Heavy", "Male Heavy"),
+  title       = "Overall Survival: Female vs Male Heavy Smokers in TCGA-LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_heavy_sex)
+
+#png(file.path(plot_dir, "12_KM_female_heavy_vs_male_heavy.png"),
+#    width = 1200, height = 900, res = 150)
+print(p_km_heavy_sex)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 6: MAF Survival Plot — EGFR
+# ===================================================
+
+maf_clinical <- as.data.frame(maf_object@clinical.data)
+maf_clinical$Tumor_Sample_Barcode <- as.character(
+  maf_clinical$Tumor_Sample_Barcode)
+
+# Remove ALL columns that will conflict with surv_merge before merging
+cols_to_remove <- c("gender", "survival_time", "vital_status_binary",
+                     "pack_year_group", "smoking_binary")
+maf_clinical <- maf_clinical[, !colnames(maf_clinical) %in% cols_to_remove]
+
+# Prepare surv_merge
+surv_merge <- clinic[, c("Tumor_Sample_Barcode",
+                           "survival_time",
+                           "vital_status_binary",
+                           "pack_year_group",
+                           "smoking_binary",
+                           "gender")]
+surv_merge$Tumor_Sample_Barcode <- as.character(surv_merge$Tumor_Sample_Barcode)
+
+# Merge
+maf_clinical <- merge(maf_clinical, surv_merge,
+                       by = "Tumor_Sample_Barcode", all.x = TRUE)
+
+# Verify no duplicate columns
+cat("Duplicate columns:", 
+    colnames(maf_clinical)[duplicated(colnames(maf_clinical))], "\n")
+```
+
+```{r}
+# Overall
+mafSurvival(maf    = maf_object,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+#png(file.path(plot_dir, "13_MAF_survival_EGFR_overall.png"),
+#    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_object,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Female only
+maf_female <- subsetMaf(maf_object,
+                         tsb = maf_clinical$Tumor_Sample_Barcode[
+                           !is.na(maf_clinical$gender) &
+                           maf_clinical$gender == "FEMALE"])
+
+mafSurvival(maf    = maf_female,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+#png(file.path(plot_dir, "14_MAF_survival_EGFR_female.png"),
+#    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_female,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Male only
+maf_male <- subsetMaf(maf_object,
+                       tsb = maf_clinical$Tumor_Sample_Barcode[
+                         !is.na(maf_clinical$gender) &
+                         maf_clinical$gender == "MALE"])
+
+mafSurvival(maf    = maf_male,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+#png(file.path(plot_dir, "15_MAF_survival_EGFR_male.png"),
+#    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_male,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+```
+
+```{r}
+# ===================================================
+# Step 7: MAF Survival Plot — LRP1B
+# ===================================================
+
+# Overall
+mafSurvival(maf    = maf_object,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+#png(file.path(plot_dir, "16_MAF_survival_LRP1B_overall.png"),
+#    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_object,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Female only
+mafSurvival(maf    = maf_female,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+#png(file.path(plot_dir, "17_MAF_survival_LRP1B_female.png"),
+#    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_female,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Male only
+mafSurvival(maf    = maf_male,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+#png(file.path(plot_dir, "18_MAF_survival_LRP1B_male.png"),
+#    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_male,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+```
+
+
+# ===================================================
+# TCGA-LUAD Transcriptomic Analysis
+# DESeq2: Smokers vs Non-Smokers
+# Comparisons:
+#   1. Overall: Non-Smokers vs Smokers
+#   2. Female: Non-Smokers vs Smokers
+#   3. Male: Non-Smokers vs Smokers
+#   4. Female Non-Smokers vs Male Non-Smokers
+#   5. Female Smokers vs Male Smokers
+# Covariates: gender + age_at_diagnosis + vital_status
+# ===================================================
+
+```{r}
+knitr::opts_knit$set(root.dir = normalizePath("/home1/kwang895/490_cluster/analysis_data"))
+```
+
+```{r}
+if (!require("knitr", quietly = TRUE))
+install.packages("knitr")
+if (!require("BiocManager", quietly = TRUE))
+install.packages("BiocManager")
+BiocManager::install(version = "3.21")
+if (!require("TCGAbiolinks", quietly = TRUE))
+BiocManager::install("TCGAbiolinks")
+if (!require("maftools", quietly = TRUE))
+BiocManager::install("maftools")
+```
+
+```{r}
+library(BiocManager)
+library(TCGAbiolinks)
+library(maftools)
+```
+
+# Clinical data download
+```{r}
+clin_query <- GDCquery(project = "TCGA-LUAD",
+data.category = "Clinical",
+data.type = "Clinical Supplement",
+data.format = 'BCR Biotab')
+#GDCdownload(clin_query)
+clinical.BCRtab.all <- GDCprepare(clin_query)
+clinic <- clinical.BCRtab.all$clinical_patient_luad[-c(1,2),]
+```
+
+```{r}
+colnames(clinic)[ colnames(clinic) == "bcr_patient_barcode" ] <- "Tumor_Sample_Barcode"
+
+write.csv(clinic, "/home1/kwang895/490_cluster/analysis_data/luad_clinical_data.csv", row.names=FALSE)
+```
+
+# Genetics data download
+```{r}
+clinical <- read.csv("/home1/kwang895/490_cluster/analysis_data/luad_clinical_data.csv")
+
+colnames(clinical)[colnames(clinical) == "bcr_patient_barcode"] <- "Tumor_Sample_Barcode"
+
+maf_query <- GDCquery(
+  project = "TCGA-LUAD",
+  data.category = "Simple Nucleotide Variation",
+  access = "open",
+  data.type = "Masked Somatic Mutation",
+  workflow.type = "Aliquot Ensemble Somatic Variant Merging and Masking"
+)
+
+GDCdownload(maf_query)
+
+maf <- GDCprepare(maf_query)
+
+maf_object <- read.maf(maf = maf,
+                       clinicalData = clinical,
+                       isTCGA = TRUE) 
+```
+
+# Transcriptomics data download
+```{r}
+rna_query <- GDCquery(project ="TCGA-LUAD",
+                      data.category = "Transcriptome Profiling",
+                      data.type = "Gene Expression Quantification",
+                      workflow.type = "STAR - Counts")
+
+#GDCdownload(rna_query)
+
+rna_se <- GDCprepare(rna_query)
+```
+
+```{r}
+table(rna_se@colData$gender)
+```
+
+
+# Epigenomics data download
+```{r}
+meth_query <- GDCquery(project = "TCGA-LUAD",
+                  data.category = "DNA Methylation",
+                  data.type = "Methylation Beta Value",
+                  platform = "Illumina Human Methylation 450",
+                  data.format = "Dataframe")
+
+GDCdownload(meth_query, files.per.chunk = 10)
+
+methylation450 <- GDCprepare(meth_query)
+```
+
+# Clinical data analysis
+# For the LUAD clinical data in the table "clinic", smoking status is derived from
+# tobacco_smoking_history_indicator: 1 = never smoker, 2 = current smoker,
+# 3/4 = reformed smoker. We create a binary smoking_status variable:
+# non-smoker (indicator == 1) vs smoker (indicator == 2, 3, or 4).
+# pack_years_cleaned is retained for reference but is no longer used for grouping.
+```{r}
+# Create new column starting with original pack years values
+clinic$pack_years_cleaned <- clinic$tobacco_smoking_pack_years_smoked
+
+# Step 1: Where smoking history == '1' (non-smoker), set 'Not Available' to '0'
+nonsmoker_mask <- clinic$tobacco_smoking_history_indicator == 1
+clinic$pack_years_cleaned[nonsmoker_mask & 
+                          clinic$pack_years_cleaned == "[Not Available]"] <- 0
+
+# Step 2: Any remaining 'Not Available' → NA (empty)
+clinic$pack_years_cleaned[clinic$pack_years_cleaned == "[Not Available]"] <- NA
+
+# Convert to numeric
+clinic$pack_years_cleaned <- as.numeric(clinic$pack_years_cleaned)
+
+# Create binary smoking status variable based on tobacco_smoking_history_indicator
+# non-smoker: indicator == 1; smoker: indicator == 2, 3, or 4; unknown/NA: excluded
+clinic$smoking_status <- ifelse(
+  clinic$tobacco_smoking_history_indicator == "1", "non-smoker",
+  ifelse(clinic$tobacco_smoking_history_indicator %in% c("2", "3", "4"), "smoker",
+         NA))
+```
+
+```{r}
+colnames(clinic)
+table(clinic$smoking_status)
+```
+
+```{r}
+colnames(clinic)[colnames(clinic) == ""]
+clinic <- clinic[, colnames(clinic) != ""]
+```
+
+
+```{r}
+# Filter out rows with unknown/NA smoking status
+clinic_clean <- clinic[!is.na(clinic$smoking_status) &
+                        clinic$smoking_status != "", ]
+
+# Capitalize gender for consistency
+clinic_clean$gender <- toupper(clinic_clean$gender)
+
+# Create gender masks
+male_mask   <- clinic_clean$gender == "MALE"
+female_mask <- clinic_clean$gender == "FEMALE"
+
+# Extract smoking status for each gender using masks
+smoking_male   <- clinic_clean$smoking_status[male_mask]
+smoking_female <- clinic_clean$smoking_status[female_mask]
+
+# Helper function: draw barplot with count labels on top of each bar
+barplot_with_labels <- function(data, main_title, bar_col) {
+  counts <- table(data)
+  bp <- barplot(counts,
+                main      = main_title,
+                xlab      = "Smoking Status",
+                ylab      = "Count",
+                col       = bar_col,
+                las       = 2,
+                cex.names = 0.8,
+                ylim      = c(0, max(counts) * 1.15))
+  text(x      = bp,
+       y      = counts + max(counts) * 0.03,
+       labels = counts,
+       cex    = 0.9,
+       font   = 2)
+}
+
+# Save side-by-side bar plots with count labels
+png(file.path(plot_dir, "00_smoking_status_distribution_by_gender.png"),
+    width = 1200, height = 600, res = 150)
+par(mfrow = c(1, 2))
+barplot_with_labels(smoking_male,   "Smoking Status — Male",   "#4575b4")
+barplot_with_labels(smoking_female, "Smoking Status — Female", "#d73027")
+par(mfrow = c(1, 1))
+dev.off()
+# Display in notebook
+par(mfrow = c(1, 2))
+barplot_with_labels(smoking_male,   "Smoking Status — Male",   "#4575b4")
+barplot_with_labels(smoking_female, "Smoking Status — Female", "#d73027")
+par(mfrow = c(1, 1))
+
+# Stacked bar plot: proportion of smoking status by gender with percentage labels
+smoking_table  <- table(clinic_clean$gender, clinic_clean$smoking_status)
+prop_table     <- prop.table(smoking_table, margin = 1) * 100
+
+# legend moved to topright with smaller size to avoid overlapping bars
+#png(file.path(plot_dir, "00b_smoking_status_proportion_by_gender.png"),
+#    width = 900, height = 600, res = 150)
+bp2 <- barplot(prop_table,
+               beside    = TRUE,
+               col       = c("#d73027", "#4575b4"),
+               main      = "Smoking Status Distribution by Gender in TCGA-LUAD",
+               xlab      = "Smoking Status",
+               ylab      = "Percentage (%)",
+               las       = 2,
+               cex.names = 0.8,
+               ylim      = c(0, max(prop_table) * 1.3))
+legend("topright",
+       legend = rownames(smoking_table),
+       fill   = c("#d73027", "#4575b4"),
+       cex    = 0.7,
+       bty    = "n")
+text(x      = bp2,
+     y      = prop_table + max(prop_table) * 0.03,
+     labels = paste0(round(prop_table, 1), "%"),
+     cex    = 0.75,
+     font   = 2)
+dev.off()
+# Display in notebook
+bp2 <- barplot(prop_table,
+               beside    = TRUE,
+               col       = c("#d73027", "#4575b4"),
+               main      = "Smoking Status Distribution by Gender in TCGA-LUAD",
+               xlab      = "Smoking Status",
+               ylab      = "Percentage (%)",
+               las       = 2,
+               cex.names = 0.8,
+               ylim      = c(0, max(prop_table) * 1.3))
+legend("topright",
+       legend = rownames(smoking_table),
+       fill   = c("#d73027", "#4575b4"),
+       cex    = 0.7,
+       bty    = "n")
+text(x      = bp2,
+     y      = prop_table + max(prop_table) * 0.03,
+     labels = paste0(round(prop_table, 1), "%"),
+     cex    = 0.75,
+     font   = 2)
+```
+
+```{r}
+library(TCGAbiolinks)
+library(DESeq2)
+library(SummarizedExperiment)
+library(ggplot2)
+library(ggrepel)
+```
+
+```{r}
+# ===================================================
+# Step 1: Extract data, maintain row/column alignment
+# ===================================================
+rna_genes <- as.data.frame(rowData(rna_se))
+
+# Extract counts as numeric matrix
+rna_counts_raw <- assay(rna_se, "unstranded")
+
+rna_counts <- matrix(as.numeric(rna_counts_raw),
+                     nrow = nrow(rna_counts_raw),
+                     ncol = ncol(rna_counts_raw))
+rownames(rna_counts) <- rownames(rna_counts_raw)
+colnames(rna_counts) <- colnames(rna_counts_raw)
+rna_counts <- as.data.frame(rna_counts)
+
+# Extract clinical data, rownames are full sample barcodes
+rna_clinical <- as.data.frame(colData(rna_se))
+
+# Verify row/column alignment
+stopifnot(all(colnames(rna_counts) == rownames(rna_clinical)))
+
+# ===================================================
+# Step 2: Remove duplicates + merge smoking_status
+# ===================================================
+
+# Keep tumor samples only (positions 14-15 of barcode == "01")
+tumor_mask   <- substr(rownames(rna_clinical), 14, 15) == "01"
+rna_clinical <- rna_clinical[tumor_mask, ]
+rna_counts   <- rna_counts[, tumor_mask]
+
+# Keep only the first sample per patient to remove duplicates
+patient_barcodes <- substr(rownames(rna_clinical), 1, 12)
+unique_mask      <- !duplicated(patient_barcodes)
+rna_clinical     <- rna_clinical[unique_mask, ]
+rna_counts       <- rna_counts[, unique_mask]
+
+# Set patient barcode as rownames/colnames
+rna_clinical$patient_barcode <- substr(rownames(rna_clinical), 1, 12)
+rownames(rna_clinical)        <- rna_clinical$patient_barcode
+colnames(rna_counts)          <- rna_clinical$patient_barcode
+
+cat("Samples after deduplication:", nrow(rna_clinical), "\n")
+
+# Merge smoking_status from clinic
+clinic$bcr_patient_barcode <- substr(clinic$Tumor_Sample_Barcode, 1, 12)
+
+rna_clinical <- merge(
+  rna_clinical,
+  clinic[, c("bcr_patient_barcode", "smoking_status")],
+  by.x = "patient_barcode",
+  by.y = "bcr_patient_barcode",
+  all.x = TRUE
+)
+rownames(rna_clinical) <- rna_clinical$patient_barcode
+
+# Align rna_counts columns to rna_clinical rows
+rna_counts <- rna_counts[, rownames(rna_clinical)]
+
+cat("Samples after merge:", nrow(rna_clinical), "\n")
+cat("Smoking status distribution:\n")
+print(table(rna_clinical$smoking_status, useNA = "always"))
+
+# ===================================================
+# Step 3: Create grouping variable and filter samples
+# ===================================================
+rna_clinical$gender <- toupper(rna_clinical$gender)
+
+# Keep only smoker and non-smoker, exclude unknown/NA
+smoking_mask <- !is.na(rna_clinical$smoking_status) &
+                rna_clinical$smoking_status %in% c("smoker", "non-smoker")
+
+covariate_mask <- !is.na(rna_clinical$gender) &
+                  !is.na(rna_clinical$age_at_diagnosis) &
+                  !is.na(rna_clinical$vital_status)
+
+final_mask   <- smoking_mask & covariate_mask
+cat("Samples passing final filter:", sum(final_mask), "\n")
+
+rna_clinical <- rna_clinical[final_mask, ]
+rna_counts   <- rna_counts[, final_mask]
+
+# Binary grouping: non-smoker = base group
+rna_clinical$smoking_binary <- factor(
+  rna_clinical$smoking_status,
+  levels = c("non-smoker", "smoker")
+)
+
+rna_clinical$gender           <- factor(rna_clinical$gender)
+rna_clinical$vital_status     <- factor(rna_clinical$vital_status)
+rna_clinical$age_at_diagnosis <- as.numeric(rna_clinical$age_at_diagnosis)
+
+# ===================================================
+# Step 4: Filter low-expression genes (total count < 20)
+# ===================================================
+count_filter        <- rowSums(rna_counts) >= 20
+rna_counts_filtered <- rna_counts[count_filter, ]
+rna_genes_filtered  <- rna_genes[count_filter, ]
+
+cat("Genes after filtering:", nrow(rna_counts_filtered), "\n")
+cat("Final sample count:",    ncol(rna_counts_filtered), "\n")
+```
+
+
+```{r}
+# ===================================================
+# Step 5: DESeq2
+# ===================================================
+dds <- DESeqDataSetFromMatrix(
+  countData = round(rna_counts_filtered),
+  colData   = rna_clinical,
+  design    = ~ gender + age_at_diagnosis + vital_status + smoking_binary
+)
+
+dds     <- DESeq(dds)
+```
+
+```{r}
+results <- as.data.frame(results(dds,
+             contrast = c("smoking_binary", "smoker", "non-smoker")))
+results$gene_name <- rna_genes_filtered$gene_name
+```
+
+```{r}
+# Threshold: padj < 0.05 and |log2FoldChange| > 1
+results_sig <- results[!is.na(results$padj) &
+                        !is.na(results$log2FoldChange) &
+                        results$padj < 0.05 &
+                        abs(results$log2FoldChange) > 1, ]
+
+write.csv(results,     "luad_deseq2_results_overall.csv")
+write.csv(results_sig, "luad_deseq2_results_overall_significant.csv")
+
+cat("Total significant DEGs:", nrow(results_sig), "\n")
+cat("Upregulated in smokers:",
+    sum(results_sig$log2FoldChange > 1, na.rm = TRUE), "\n")
+cat("Downregulated in smokers:",
+    sum(results_sig$log2FoldChange < -1, na.rm = TRUE), "\n")
+```
+
+```{r}
+# Define output directory
+plot_dir <- "/home1/kwang895/490_cluster/analysis_data/final_project_plots"
+```
+
+```{r}
+# ===================================================
+# Step 6: Volcano Plot — Comparison 1: Overall Non-Smoker vs Smoker
+# ===================================================
+
+# Update genes of interest based on actual transcriptomic signals
+# LRP1B is the only GOI with significant transcriptomic signal
+# Other GOIs (EGFR, TP53, KRAS, etc.) are retained for narrative purpose
+# — their non-significance at expression level supports the hypothesis that
+# smoking affects these genes primarily through mutation selection, not expression
+
+# Find actual top significant DEGs from results
+top_sig  <- results[!is.na(results$padj) &
+                     results$padj < 0.05 &
+                     abs(results$log2FoldChange) > 1, ]
+top_sig  <- top_sig[order(top_sig$padj), ]
+
+# Take top 5 upregulated and top 5 downregulated by padj
+top_up   <- head(top_sig[top_sig$log2FoldChange >  1, "gene_name"], 5)
+top_down <- head(top_sig[top_sig$log2FoldChange < -1, "gene_name"], 5)
+
+cat("Top upregulated DEGs:\n");   print(top_up)
+cat("Top downregulated DEGs:\n"); print(top_down)
+
+# Final genes of interest: significant GOI + narrative GOI + top DEGs
+genes_of_interest <- c(
+  # Only GOI with significant transcriptomic signal
+  "LRP1B",    # sex-specific transcriptomic signal in female smokers
+
+  # Genomic GOIs retained for narrative — non-significance in expression
+  # supports mutation-driven rather than expression-driven smoking effects
+  "EGFR", "TP53", "KRAS", "SCGB1A1", "TRIM27",
+
+  # Top actual DEGs from this analysis
+  top_up, top_down
+)
+
+results$label <- ifelse(results$gene_name %in% genes_of_interest,
+                         results$gene_name, NA)
+
+results$significance <- "Not Significant"
+results$significance[!is.na(results$padj) &
+                      results$padj < 0.05 &
+                      results$log2FoldChange >  1] <- "Upregulated"
+results$significance[!is.na(results$padj) &
+                      results$padj < 0.05 &
+                      results$log2FoldChange < -1] <- "Downregulated"
+results$significance <- factor(results$significance,
+                                levels = c("Upregulated",
+                                           "Downregulated",
+                                           "Not Significant"))
+
+cols <- c("Upregulated"     = "#d73027",
+          "Downregulated"   = "#4575b4",
+          "Not Significant" = "grey70")
+
+ggplot(results, aes(x = log2FoldChange,
+                    y = -log10(padj),
+                    colour = significance,
+                    label  = label)) +
+  geom_point(alpha = 0.4, size = 0.8) +
+  scale_colour_manual(values = cols) +
+  geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+  geom_hline(yintercept = -log10(0.05),
+             colour = "#990000", linetype = "dashed") +
+  geom_text_repel(size = 3, max.overlaps = 20, na.rm = TRUE,
+                colour = "black",
+                bg.color = "white",
+                bg.r = 0.15) +
+  xlab("log2 Fold Change (Smoker vs Non-Smoker)") +
+  ylab("-log10 adjusted p-value") +
+  ggtitle("DEGs: Smoker vs Non-Smoker in TCGA-LUAD",
+          subtitle = "Controlling for sex, age, and vital status") +
+  theme_bw() +
+  theme(legend.title = element_blank())
+ggsave(file.path(plot_dir, "01_volcano_overall_smoker_vs_nonsmoker.png"),
+       width = 8, height = 6, dpi = 300)
+```
+
+```{r}
+# ===================================================
+# Step 7a: Sex-stratified subgroup analysis
+# Comparison 2: Female Non-Smoker vs Smoker
+# Comparison 3: Male Non-Smoker vs Smoker
+# ===================================================
+
+# --- Comparison 2: Female Non-Smoker vs Smoker ---
+rna_clinical_f <- rna_clinical[rna_clinical$gender == "FEMALE", ]
+rna_counts_f   <- rna_counts_filtered[, rownames(rna_clinical_f)]
+
+dds_f     <- DESeqDataSetFromMatrix(
+               countData = round(rna_counts_f),
+               colData   = rna_clinical_f,
+               design    = ~ age_at_diagnosis + vital_status + smoking_binary)
+dds_f     <- DESeq(dds_f)
+results_f <- as.data.frame(results(dds_f,
+               contrast = c("smoking_binary", "smoker", "non-smoker")))
+results_f$gene_name <- rna_genes_filtered$gene_name
+write.csv(results_f, "luad_deseq2_female_smoker_vs_nonsmoker.csv")
+```
+
+```{r}
+# --- Comparison 3: Male Non-Smoker vs Smoker ---
+rna_clinical_m <- rna_clinical[rna_clinical$gender == "MALE", ]
+rna_counts_m   <- rna_counts_filtered[, rownames(rna_clinical_m)]
+
+dds_m     <- DESeqDataSetFromMatrix(
+               countData = round(rna_counts_m),
+               colData   = rna_clinical_m,
+               design    = ~ age_at_diagnosis + vital_status + smoking_binary)
+dds_m     <- DESeq(dds_m)
+results_m <- as.data.frame(results(dds_m,
+               contrast = c("smoking_binary", "smoker", "non-smoker")))
+results_m$gene_name <- rna_genes_filtered$gene_name
+write.csv(results_m, "luad_deseq2_male_smoker_vs_nonsmoker.csv")
+```
+
+```{r}
+# --- Check all genes of interest across comparisons 1, 2, 3 ---
+for (gene in genes_of_interest) {
+  cat("\n", gene, "— overall:\n")
+  row <- results[results$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row) > 0) row else "Not found")
+
+  cat(gene, "— female:\n")
+  row_f <- results_f[results_f$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row_f) > 0) row_f else "Not found")
+
+  cat(gene, "— male:\n")
+  row_m <- results_m[results_m$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row_m) > 0) row_m else "Not found")
+}
+```
+
+```{r}
+# ===================================================
+# Step 7b: Volcano plots for sex-stratified results
+# Comparison 2: Female Non-Smoker vs Smoker
+# Comparison 3: Male Non-Smoker vs Smoker
+# ===================================================
+
+plot_volcano <- function(res, title) {
+  res$label <- ifelse(res$gene_name %in% genes_of_interest,
+                       res$gene_name, NA)
+  
+  res$significance <- "Not Significant"
+  res$significance[!is.na(res$padj) &
+                    res$padj < 0.05 &
+                    res$log2FoldChange >  1] <- "Upregulated"
+  res$significance[!is.na(res$padj) &
+                    res$padj < 0.05 &
+                    res$log2FoldChange < -1] <- "Downregulated"
+  res$significance <- factor(res$significance,
+                              levels = c("Upregulated",
+                                         "Downregulated",
+                                         "Not Significant"))
+  
+  cols <- c("Upregulated"     = "#d73027",
+            "Downregulated"   = "#4575b4",
+            "Not Significant" = "grey70")
+  
+  ggplot(res, aes(x = log2FoldChange,
+                  y = -log10(padj),
+                  colour = significance,
+                  label  = label)) +
+    geom_point(alpha = 0.4, size = 0.8) +
+    scale_colour_manual(values = cols) +
+    geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+    geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+    geom_hline(yintercept = -log10(0.05),
+               colour = "#990000", linetype = "dashed") +
+    geom_text_repel(size = 3, max.overlaps = 20, na.rm = TRUE,
+                colour = "black",
+                bg.color = "white",
+                bg.r = 0.15) +
+    xlab("log2 Fold Change (Smoker vs Non-Smoker)") +
+    ylab("-log10 adjusted p-value") +
+    ggtitle(title,
+            subtitle = "Controlling for age and vital status") +
+    theme_bw() +
+    theme(legend.title = element_blank())
+}
+
+# Comparison 2: Female volcano plot
+p_female <- plot_volcano(results_f,
+                          "DEGs: Smoker vs Non-Smoker — Female LUAD")
+print(p_female)
+ggsave(file.path(plot_dir, "02_volcano_female_smoker_vs_nonsmoker.png"),
+       plot = p_female, width = 8, height = 6, dpi = 300)
+
+# Comparison 3: Male volcano plot
+p_male <- plot_volcano(results_m,
+                        "DEGs: Smoker vs Non-Smoker — Male LUAD")
+print(p_male)
+ggsave(file.path(plot_dir, "03_volcano_male_smoker_vs_nonsmoker.png"),
+       plot = p_male, width = 8, height = 6, dpi = 300)
+```
+
+```{r}
+# ===================================================
+# Step 7c: Comparison 4 — Female Non-Smoker vs Male Non-Smoker
+# ===================================================
+
+# Filter to non-smokers only
+nonsmoker_mask     <- rna_clinical$smoking_status == "non-smoker"
+rna_clinical_ns    <- rna_clinical[nonsmoker_mask, ]
+rna_counts_ns      <- rna_counts_filtered[, rownames(rna_clinical_ns)]
+
+# Male = base group
+rna_clinical_ns$gender <- factor(rna_clinical_ns$gender,
+                                   levels = c("MALE", "FEMALE"))
+
+dds_ns     <- DESeqDataSetFromMatrix(
+               countData = round(rna_counts_ns),
+               colData   = rna_clinical_ns,
+               design    = ~ age_at_diagnosis + vital_status + gender)
+dds_ns     <- DESeq(dds_ns)
+results_ns <- as.data.frame(results(dds_ns,
+               contrast = c("gender", "FEMALE", "MALE")))
+results_ns$gene_name <- rna_genes_filtered$gene_name
+write.csv(results_ns, "luad_deseq2_female_nonsmoker_vs_male_nonsmoker.csv")
+```
+
+```{r}
+# Check genes of interest — Comparison 4
+for (gene in genes_of_interest) {
+  cat("\n", gene, "— female non-smoker vs male non-smoker:\n")
+  row_ns <- results_ns[results_ns$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row_ns) > 0) row_ns else "Not found")
+}
+
+# Volcano plot — Comparison 4: Female Non-Smoker vs Male Non-Smoker
+results_ns$label <- ifelse(results_ns$gene_name %in% genes_of_interest,
+                             results_ns$gene_name, NA)
+
+results_ns$significance <- "Not Significant"
+results_ns$significance[!is.na(results_ns$padj) &
+                          results_ns$padj < 0.05 &
+                          results_ns$log2FoldChange >  1] <- "Upregulated in Female"
+results_ns$significance[!is.na(results_ns$padj) &
+                          results_ns$padj < 0.05 &
+                          results_ns$log2FoldChange < -1] <- "Upregulated in Male"
+results_ns$significance <- factor(results_ns$significance,
+                                    levels = c("Upregulated in Female",
+                                               "Upregulated in Male",
+                                               "Not Significant"))
+
+cols_ns <- c("Upregulated in Female" = "#d73027",
+              "Upregulated in Male"   = "#4575b4",
+              "Not Significant"       = "grey70")
+
+ggplot(results_ns, aes(x = log2FoldChange,
+                        y = -log10(padj),
+                        colour = significance,
+                        label  = label)) +
+  geom_point(alpha = 0.4, size = 0.8) +
+  scale_colour_manual(values = cols_ns) +
+  geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+  geom_hline(yintercept = -log10(0.05),
+             colour = "#990000", linetype = "dashed") +
+  geom_text_repel(size = 3, max.overlaps = 20, na.rm = TRUE,
+                  colour = "black",
+                  bg.color = "white",
+                  bg.r = 0.15) +
+  xlab("log2 Fold Change (Female vs Male Non-Smokers)") +
+  ylab("-log10 adjusted p-value") +
+  ggtitle("DEGs: Female vs Male Non-Smokers in TCGA-LUAD",
+          subtitle = "Restricted to non-smokers, controlling for age and vital status") +
+  theme_bw() +
+  theme(legend.title = element_blank())
+ggsave(file.path(plot_dir, "04_volcano_female_nonsmoker_vs_male_nonsmoker.png"),
+       width = 16, height = 10, dpi = 300)
+```
+
+```{r}
+# ===================================================
+# Step 7d: Comparison 5 — Female Smoker vs Male Smoker
+# ===================================================
+
+# Filter to smokers only
+smoker_mask      <- rna_clinical$smoking_status == "smoker"
+rna_clinical_s   <- rna_clinical[smoker_mask, ]
+rna_counts_s     <- rna_counts_filtered[, rownames(rna_clinical_s)]
+
+# Male = base group
+rna_clinical_s$gender <- factor(rna_clinical_s$gender,
+                                  levels = c("MALE", "FEMALE"))
+
+dds_s     <- DESeqDataSetFromMatrix(
+               countData = round(rna_counts_s),
+               colData   = rna_clinical_s,
+               design    = ~ age_at_diagnosis + vital_status + gender)
+dds_s     <- DESeq(dds_s)
+results_s <- as.data.frame(results(dds_s,
+               contrast = c("gender", "FEMALE", "MALE")))
+results_s$gene_name <- rna_genes_filtered$gene_name
+write.csv(results_s, "luad_deseq2_female_smoker_vs_male_smoker.csv")
+```
+
+```{r}
+# Check genes of interest — Comparison 5
+for (gene in genes_of_interest) {
+  cat("\n", gene, "— female smoker vs male smoker:\n")
+  row_s <- results_s[results_s$gene_name == gene, c("log2FoldChange", "padj")]
+  print(if (nrow(row_s) > 0) row_s else "Not found")
+}
+
+# Volcano plot — Comparison 5: Female Smoker vs Male Smoker
+results_s$label <- ifelse(results_s$gene_name %in% genes_of_interest,
+                            results_s$gene_name, NA)
+
+results_s$significance <- "Not Significant"
+results_s$significance[!is.na(results_s$padj) &
+                         results_s$padj < 0.05 &
+                         results_s$log2FoldChange >  1] <- "Upregulated in Female"
+results_s$significance[!is.na(results_s$padj) &
+                         results_s$padj < 0.05 &
+                         results_s$log2FoldChange < -1] <- "Upregulated in Male"
+results_s$significance <- factor(results_s$significance,
+                                   levels = c("Upregulated in Female",
+                                              "Upregulated in Male",
+                                              "Not Significant"))
+
+cols_s <- c("Upregulated in Female" = "#d73027",
+             "Upregulated in Male"   = "#4575b4",
+             "Not Significant"       = "grey70")
+
+ggplot(results_s, aes(x = log2FoldChange,
+                       y = -log10(padj),
+                       colour = significance,
+                       label  = label)) +
+  geom_point(alpha = 0.4, size = 0.8) +
+  scale_colour_manual(values = cols_s) +
+  geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+  geom_hline(yintercept = -log10(0.05),
+             colour = "#990000", linetype = "dashed") +
+  geom_text_repel(size = 3, max.overlaps = 20, na.rm = TRUE,
+                  colour = "black",
+                  bg.color = "white",
+                  bg.r = 0.15) +
+  xlab("log2 Fold Change (Female vs Male Smokers)") +
+  ylab("-log10 adjusted p-value") +
+  ggtitle("DEGs: Female vs Male Smokers in TCGA-LUAD",
+          subtitle = "Restricted to smokers, controlling for age and vital status") +
+  theme_bw() +
+  theme(legend.title = element_blank())
+ggsave(file.path(plot_dir, "05_volcano_female_smoker_vs_male_smoker.png"),
+       width = 16, height = 10, dpi = 300)
+```
+
+# ===================================================
+# TCGA-LUAD Epigenomic Analysis
+# Differential Methylation: Smokers vs Non-Smokers
+# Comparisons:
+#   1. Overall: Non-Smokers vs Smokers
+#   2. Female: Non-Smokers vs Smokers
+#   3. Male: Non-Smokers vs Smokers
+#   4. Female Non-Smokers vs Male Non-Smokers
+#   5. Female Smokers vs Male Smokers
+# ===================================================
+
+```{r}
+knitr::opts_knit$set(root.dir = normalizePath("/home1/kwang895/490_cluster/analysis_data"))
+```
+
+```{r}
+library(TCGAbiolinks)
+library(limma)
+library(SummarizedExperiment)
+library(ggplot2)
+library(ggrepel)
+```
+
+```{r}
+# Define output directory
+plot_dir <- "/home1/kwang895/490_cluster/analysis_data/final_project_plots"
+```
+
+# Epigenomics data download
+```{r}
+# ===================================================
+# Step 1: Download & Prepare
+# ===================================================
+meth_query <- GDCquery(project = "TCGA-LUAD",
+                  data.category = "DNA Methylation",
+                  data.type = "Methylation Beta Value",
+                  platform = "Illumina Human Methylation 450",
+                  data.format = "Dataframe")
+
+#GDCdownload(meth_query, files.per.chunk = 10)
+
+methylation450 <- GDCprepare(meth_query)
+```
+
+```{r}
+# Extract components
+methylation_clinical <- as.data.frame(methylation450@colData)
+betas     <- as.data.frame(methylation450@assays@data@listData)
+cpg_sites <- as.data.frame(methylation450@rowRanges@elementMetadata)
+
+# Filter CpG sites: remove multi-gene, intergenic, NA, and incomplete rows
+site_mask <- !grepl('-', cpg_sites$gene) &
+             !grepl(';', cpg_sites$gene) &
+             !is.na(cpg_sites$gene) &
+             complete.cases(betas)
+betas     <- betas[site_mask, ]
+cpg_sites <- cpg_sites[site_mask, ]
+```
+
+```{r}
+# Save to CSV
+# Remove list-type columns before saving
+column_mask <- sapply(methylation_clinical, function(x) !is.list(x))
+methylation_clinical <- methylation_clinical[, column_mask]
+
+write.csv(methylation_clinical, "luad_methylation_clinical.csv")
+write.csv(betas,                "luad_methylation_betas.csv")
+write.csv(cpg_sites,            "luad_methylation_cpg_sites.csv")
+```
+
+```{r}
+# ---- Load from CSV if reopening session ----
+methylation_clinical <- read.csv("luad_methylation_clinical.csv", row.names = 1)
+betas     <- read.csv("luad_methylation_betas.csv",     row.names = 1)
+cpg_sites <- read.csv("luad_methylation_cpg_sites.csv", row.names = 1)
+```
+
+```{r}
+# ===================================================
+# Step 2: Clean + merge smoking_status
+# ===================================================
+
+# Keep tumor samples only (positions 14-15 of barcode == "01")
+tumor_mask           <- substr(rownames(methylation_clinical), 14, 15) == "01"
+methylation_clinical <- methylation_clinical[tumor_mask, ]
+betas                <- betas[, tumor_mask]
+
+# Deduplicate: keep first sample per patient
+patient_barcodes     <- substr(rownames(methylation_clinical), 1, 12)
+unique_mask          <- !duplicated(patient_barcodes)
+methylation_clinical <- methylation_clinical[unique_mask, ]
+betas                <- betas[, unique_mask]
+
+# Set patient barcode as rownames/colnames
+methylation_clinical$patient_barcode <- substr(rownames(methylation_clinical), 1, 12)
+rownames(methylation_clinical)        <- methylation_clinical$patient_barcode
+colnames(betas)                       <- methylation_clinical$patient_barcode
+
+cat("Samples after deduplication:", nrow(methylation_clinical), "\n")
+
+# Rebuild bcr_patient_barcode from Tumor_Sample_Barcode
+clinic$bcr_patient_barcode <- substr(clinic$Tumor_Sample_Barcode, 1, 12)
+
+# Merge smoking_status from clinic
+methylation_clinical <- merge(
+  methylation_clinical,
+  clinic[, c("bcr_patient_barcode", "smoking_status")],
+  by.x = "patient_barcode",
+  by.y = "bcr_patient_barcode",
+  all.x = TRUE
+)
+rownames(methylation_clinical) <- methylation_clinical$patient_barcode
+betas <- betas[, rownames(methylation_clinical)]
+
+cat("Samples after merge:", nrow(methylation_clinical), "\n")
+cat("Smoking status distribution:\n")
+print(table(methylation_clinical$smoking_status, useNA = "always"))
+```
+
+```{r}
+# ===================================================
+# Step 3: Create grouping variable and filter
+# ===================================================
+methylation_clinical$gender <- toupper(methylation_clinical$gender)
+
+# Keep only smoker and non-smoker, exclude unknown/NA
+smoking_mask <- !is.na(methylation_clinical$smoking_status) &
+                methylation_clinical$smoking_status %in% c("smoker", "non-smoker")
+
+covariate_mask <- !is.na(methylation_clinical$gender) &
+                  !is.na(methylation_clinical$age_at_diagnosis) &
+                  !is.na(methylation_clinical$vital_status)
+
+final_mask           <- smoking_mask & covariate_mask
+methylation_clinical <- methylation_clinical[final_mask, ]
+betas_clean          <- betas[, final_mask]
+
+# Binary grouping: non-smoker = base group
+methylation_clinical$is_smoker <- ifelse(
+  methylation_clinical$smoking_status == "smoker", TRUE, FALSE)
+
+methylation_clinical$gender       <- factor(methylation_clinical$gender)
+methylation_clinical$vital_status <- factor(methylation_clinical$vital_status)
+methylation_clinical$age_at_diagnosis <- as.numeric(
+  methylation_clinical$age_at_diagnosis)
+
+cat("Samples passing final filter:", ncol(betas_clean), "\n")
+print(table(methylation_clinical$smoking_status, methylation_clinical$gender))
+```
+
+```{r}
+# ===================================================
+# Step 4: M-value transformation + limma
+# Comparison 1: Overall Non-Smoker vs Smoker
+# ===================================================
+
+# M-value = log2(beta / (1 - beta)), centered at 0, more statistically appropriate
+# This step takes a few minutes
+mval <- t(apply(betas_clean, 1, function(x) log2(x / (1 - x))))
+
+design <- model.matrix(~ gender + age_at_diagnosis + vital_status + is_smoker,
+                        data = methylation_clinical)
+fit    <- lmFit(mval, design)
+fit2   <- eBayes(fit)
+
+# BH (Benjamini-Hochberg) correction is used throughout as it provides better
+# power than BY while still controlling false discovery rate across ~400k CpG sites
+meth_results <- data.frame(
+  foldchange = fit[["coefficients"]][, "is_smokerTRUE"],
+  logPvalue  = -log10(p.adjust(fit2[["p.value"]][, "is_smokerTRUE"],
+                                method = 'BH')),
+  gene_name  = cpg_sites$gene
+)
+
+write.csv(meth_results, "luad_methylation_results_overall.csv")
+```
+
+```{r}
+# ===================================================
+# Step 5: Volcano Plot — Comparison 1: Overall Non-Smoker vs Smoker
+# ===================================================
+
+# Priority genes from research plan
+meth_genes_of_interest <- c(
+  # Primary genes
+  "BTNL8",    # strongest transcriptomic hit — check for epigenetic silencing
+  "LRP1B",    # sex-specific transcriptomic signal + genomic mutation signal
+  "SCGB1A1",  # strongest literature support for smoking hypermethylation (Hammouz et al.)
+  "TRIM27",   # strongest epigenetic-smoking interaction model in NSCLC (Ji et al.)
+
+  # Secondary genes
+  "SBSN",     # strongest upregulated gene overall
+  "ISM2",     # most significant upregulated gene in female-stratified plot
+  "ELANE",    # consistently downregulated — immune microenvironment remodeling (Lu et al.)
+  "SULT1B1",  # consistently downregulated — tobacco carcinogen metabolism
+  "GDPD2",    # downregulated overall and male, possible sex-modified signal
+
+  # Supplementary — genomic-transcriptomic discordance story
+  "EGFR",     # 41% → 8% mutation shift, no transcriptomic significance
+  "TP53",     # 42% → 49% mutation shift, no transcriptomic significance
+  "KRAS"      # dose-response with smoking, no expression signal
+)
+```
+
+```{r}
+# Label only the most significant CpG site per gene to avoid cluttering the plot
+meth_results$label <- NA
+for (gene in meth_genes_of_interest) {
+  gene_rows <- which(meth_results$gene_name == gene)
+  if (length(gene_rows) > 0) {
+    best_row <- gene_rows[which.max(meth_results$logPvalue[gene_rows])]
+    meth_results$label[best_row] <- gene
+  }
+}
+
+# Threshold set at logPvalue > 1 (padj < 0.1)
+meth_results$significance <- "Not Significant"
+meth_results$significance[meth_results$logPvalue > 1 &
+                            meth_results$foldchange >  1] <- "Hypermethylated in Smoker"
+meth_results$significance[meth_results$logPvalue > 1 &
+                            meth_results$foldchange < -1] <- "Hypomethylated in Smoker"
+meth_results$significance <- factor(meth_results$significance,
+                                     levels = c("Hypermethylated in Smoker",
+                                                "Hypomethylated in Smoker",
+                                                "Not Significant"))
+
+cols_meth <- c("Hypermethylated in Smoker" = "#d73027",
+               "Hypomethylated in Smoker"  = "#4575b4",
+               "Not Significant"           = "grey70")
+```
+
+```{r}
+ggplot(meth_results, aes(x = foldchange,
+                          y = logPvalue,
+                          colour = significance,
+                          label  = label)) +
+  geom_point(alpha = 0.4, size = 1.2) +
+  scale_colour_manual(values = cols_meth) +
+  geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+  geom_hline(yintercept =  1, colour = "#990000", linetype = "dashed") +
+  geom_text_repel(size = 3.5, max.overlaps = 20, na.rm = TRUE,
+                  colour = "black", bg.color = "white", bg.r = 0.15,
+                  box.padding = 0.5, point.padding = 0.3) +
+  xlab("Fold Change (Smoker vs Non-Smoker)") +
+  ylab("-log10 adjusted p-value") +
+  ggtitle("Differential Methylation: Smoker vs Non-Smoker in TCGA-LUAD",
+          subtitle = "Controlling for sex, age, and vital status") +
+  theme_bw() +
+  theme(legend.title  = element_blank(),
+        axis.title    = element_text(size = 13),
+        axis.text     = element_text(size = 11),
+        plot.title    = element_text(size = 14),
+        plot.subtitle = element_text(size = 11),
+        legend.text   = element_text(size = 11))
+ggsave(file.path(plot_dir, "06_methylation_volcano_overall_smoker_vs_nonsmoker.png"),
+       width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# ===================================================
+# Step 6: Sex-stratified methylation analysis
+# ===================================================
+
+# Helper function: run limma on a subset (smoker vs non-smoker)
+# BH correction and logPvalue > 1 threshold applied consistently
+run_meth_limma <- function(betas_sub, clinical_sub) {
+  mval_sub   <- t(apply(betas_sub, 1, function(x) log2(x / (1 - x))))
+  design_sub <- model.matrix(~ age_at_diagnosis + vital_status + is_smoker,
+                               data = clinical_sub)
+  fit_sub    <- lmFit(mval_sub, design_sub)
+  fit2_sub   <- eBayes(fit_sub)
+  data.frame(
+    foldchange = fit_sub[["coefficients"]][, "is_smokerTRUE"],
+    logPvalue  = -log10(p.adjust(fit2_sub[["p.value"]][, "is_smokerTRUE"],
+                                  method = 'BH')),
+    gene_name  = cpg_sites$gene
+  )
+}
+```
+
+```{r}
+# Helper function: draw methylation volcano plot
+# Labels only the most significant CpG site per gene of interest
+plot_meth_volcano <- function(res, title, subtitle_text,
+                               up_label, down_label) {
+  res$label <- NA
+  for (gene in meth_genes_of_interest) {
+    gene_rows <- which(res$gene_name == gene)
+    if (length(gene_rows) > 0) {
+      best_row <- gene_rows[which.max(res$logPvalue[gene_rows])]
+      res$label[best_row] <- gene
+    }
+  }
+
+  res$significance <- "Not Significant"
+  res$significance[res$logPvalue > 1 & res$foldchange >  1] <- up_label
+  res$significance[res$logPvalue > 1 & res$foldchange < -1] <- down_label
+  res$significance <- factor(res$significance,
+                              levels = c(up_label, down_label,
+                                         "Not Significant"))
+  cols <- c("#d73027", "#4575b4", "grey70")
+  names(cols) <- c(up_label, down_label, "Not Significant")
+
+  ggplot(res, aes(x = foldchange, y = logPvalue,
+                   colour = significance, label = label)) +
+    geom_point(alpha = 0.4, size = 1.2) +
+    scale_colour_manual(values = cols) +
+    geom_vline(xintercept =  1, colour = "#990000", linetype = "dashed") +
+    geom_vline(xintercept = -1, colour = "#990000", linetype = "dashed") +
+    geom_hline(yintercept =  1, colour = "#990000", linetype = "dashed") +
+    geom_text_repel(size = 3.5, max.overlaps = 20, na.rm = TRUE,
+                    colour = "black", bg.color = "white", bg.r = 0.15,
+                    box.padding = 0.5, point.padding = 0.3) +
+    xlab("Fold Change") +
+    ylab("-log10 adjusted p-value") +
+    ggtitle(title, subtitle = subtitle_text) +
+    theme_bw() +
+    theme(legend.title  = element_blank(),
+          axis.title    = element_text(size = 13),
+          axis.text     = element_text(size = 11),
+          plot.title    = element_text(size = 14),
+          plot.subtitle = element_text(size = 11),
+          legend.text   = element_text(size = 11))
+}
+```
+
+```{r}
+# --- Comparison 2: Female Non-Smoker vs Smoker ---
+female_mask     <- methylation_clinical$gender == "FEMALE"
+meth_clinical_f <- methylation_clinical[female_mask, ]
+betas_f         <- betas_clean[, female_mask]
+meth_results_f  <- run_meth_limma(betas_f, meth_clinical_f)
+write.csv(meth_results_f, "luad_methylation_results_female_smoker_vs_nonsmoker.csv")
+
+p_meth_f <- plot_meth_volcano(
+  meth_results_f,
+  title         = "Differential Methylation: Smoker vs Non-Smoker — Female LUAD",
+  subtitle_text = "Controlling for age and vital status",
+  up_label      = "Hypermethylated in Smoker",
+  down_label    = "Hypomethylated in Smoker")
+print(p_meth_f)
+ggsave(file.path(plot_dir, "07_methylation_volcano_female_smoker_vs_nonsmoker.png"),
+       plot = p_meth_f, width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# --- Comparison 3: Male Non-Smoker vs Smoker ---
+male_mask       <- methylation_clinical$gender == "MALE"
+meth_clinical_m <- methylation_clinical[male_mask, ]
+betas_m         <- betas_clean[, male_mask]
+meth_results_m  <- run_meth_limma(betas_m, meth_clinical_m)
+write.csv(meth_results_m, "luad_methylation_results_male_smoker_vs_nonsmoker.csv")
+
+p_meth_m <- plot_meth_volcano(
+  meth_results_m,
+  title         = "Differential Methylation: Smoker vs Non-Smoker — Male LUAD",
+  subtitle_text = "Controlling for age and vital status",
+  up_label      = "Hypermethylated in Smoker",
+  down_label    = "Hypomethylated in Smoker")
+print(p_meth_m)
+ggsave(file.path(plot_dir, "08_methylation_volcano_male_smoker_vs_nonsmoker.png"),
+       plot = p_meth_m, width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# --- Comparison 4: Female Non-Smoker vs Male Non-Smoker ---
+# Restricted to non-smokers only; male = base group
+nonsmoker_meth_mask  <- methylation_clinical$smoking_status == "non-smoker"
+meth_clinical_ns     <- methylation_clinical[nonsmoker_meth_mask, ]
+betas_ns             <- betas_clean[, nonsmoker_meth_mask]
+
+meth_clinical_ns$gender <- factor(meth_clinical_ns$gender,
+                                    levels = c("MALE", "FEMALE"))
+
+mval_ns   <- t(apply(betas_ns, 1, function(x) log2(x / (1 - x))))
+design_ns <- model.matrix(~ age_at_diagnosis + vital_status + gender,
+                            data = meth_clinical_ns)
+fit_ns    <- lmFit(mval_ns, design_ns)
+fit2_ns   <- eBayes(fit_ns)
+```
+
+```{r}
+# Positive foldchange = higher methylation in female non-smokers
+meth_results_ns <- data.frame(
+  foldchange = fit_ns[["coefficients"]][, "genderFEMALE"],
+  logPvalue  = -log10(p.adjust(fit2_ns[["p.value"]][, "genderFEMALE"],
+                                method = 'BH')),
+  gene_name  = cpg_sites$gene
+)
+write.csv(meth_results_ns,
+          "luad_methylation_results_female_nonsmoker_vs_male_nonsmoker.csv")
+
+p_meth_ns <- plot_meth_volcano(
+  meth_results_ns,
+  title         = "Differential Methylation: Female vs Male Non-Smokers in TCGA-LUAD",
+  subtitle_text = "Restricted to non-smokers, controlling for age and vital status",
+  up_label      = "Hypermethylated in Female",
+  down_label    = "Hypermethylated in Male")
+print(p_meth_ns)
+ggsave(file.path(plot_dir, "09_methylation_volcano_female_nonsmoker_vs_male_nonsmoker.png"),
+       plot = p_meth_ns, width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# --- Comparison 5: Female Smoker vs Male Smoker ---
+# Restricted to smokers only; male = base group
+smoker_meth_mask  <- methylation_clinical$smoking_status == "smoker"
+meth_clinical_s   <- methylation_clinical[smoker_meth_mask, ]
+betas_s           <- betas_clean[, smoker_meth_mask]
+
+meth_clinical_s$gender <- factor(meth_clinical_s$gender,
+                                   levels = c("MALE", "FEMALE"))
+
+mval_s   <- t(apply(betas_s, 1, function(x) log2(x / (1 - x))))
+design_s <- model.matrix(~ age_at_diagnosis + vital_status + gender,
+                           data = meth_clinical_s)
+fit_s    <- lmFit(mval_s, design_s)
+fit2_s   <- eBayes(fit_s)
+```
+
+```{r}
+# Positive foldchange = higher methylation in female smokers
+meth_results_s <- data.frame(
+  foldchange = fit_s[["coefficients"]][, "genderFEMALE"],
+  logPvalue  = -log10(p.adjust(fit2_s[["p.value"]][, "genderFEMALE"],
+                                method = 'BH')),
+  gene_name  = cpg_sites$gene
+)
+write.csv(meth_results_s,
+          "luad_methylation_results_female_smoker_vs_male_smoker.csv")
+
+p_meth_s <- plot_meth_volcano(
+  meth_results_s,
+  title         = "Differential Methylation: Female vs Male Smokers in TCGA-LUAD",
+  subtitle_text = "Restricted to smokers, controlling for age and vital status",
+  up_label      = "Hypermethylated in Female",
+  down_label    = "Hypermethylated in Male")
+print(p_meth_s)
+ggsave(file.path(plot_dir, "10_methylation_volcano_female_smoker_vs_male_smoker.png"),
+       plot = p_meth_s, width = 14, height = 8, dpi = 300)
+```
+
+```{r}
+# ===================================================
+# Step 7: Check priority genes across all analyses
+# ===================================================
+analyses <- list(
+  "Overall"                          = meth_results,
+  "Female: Smoker vs Non-Smoker"     = meth_results_f,
+  "Male: Smoker vs Non-Smoker"       = meth_results_m,
+  "Female vs Male Non-Smoker"        = meth_results_ns,
+  "Female vs Male Smoker"            = meth_results_s
+)
+
+for (gene in meth_genes_of_interest) {
+  cat("\n========", gene, "========\n")
+  for (analysis_name in names(analyses)) {
+    res  <- analyses[[analysis_name]]
+    rows <- res[res$gene_name == gene, c("foldchange", "logPvalue")]
+    cat(analysis_name, ":\n")
+    print(if (nrow(rows) > 0) rows else "Not found")
+  }
+}
+```
+
+# ===================================================
+# TCGA-LUAD Clinical Analysis
+# Kaplan-Meier Survival + MAF Survival Plots
+# KM Comparisons:
+#   1. Overall: Non-Smokers vs Smokers
+#   2. Female: Non-Smokers vs Smokers
+#   3. Male: Non-Smokers vs Smokers
+#   4. Female Non-Smokers vs Male Non-Smokers
+#   5. Female Smokers vs Male Smokers
+# ===================================================
+
+```{r}
+knitr::opts_knit$set(root.dir = normalizePath("/home1/kwang895/490_cluster/analysis_data"))
+```
+
+```{r}
+library(survival)
+library(survminer)
+library(maftools)
+```
+
+```{r}
+# Define output directory
+plot_dir <- "/home1/kwang895/490_cluster/analysis_data/final_project_plots"
+```
+
+```{r}
+# ===================================================
+# Step 1: Prepare survival data
+# ===================================================
+
+# Create binary smoking group based on tobacco_smoking_history_indicator
+# non-smoker: indicator == 1; smoker: indicator == 2, 3, or 4
+clinic$smoking_status <- ifelse(
+  clinic$tobacco_smoking_history_indicator == "1", "Non-Smoker",
+  ifelse(clinic$tobacco_smoking_history_indicator %in% c("2", "3", "4"), "Smoker",
+         NA))
+
+# Build survival time: use death_days_to if dead, last_contact_days_to if alive
+# suppressWarnings() silences the expected NA coercion warning from non-numeric strings
+clinic$death_days_to        <- suppressWarnings(as.numeric(clinic$death_days_to))
+clinic$last_contact_days_to <- suppressWarnings(as.numeric(clinic$last_contact_days_to))
+
+clinic$survival_time <- ifelse(
+  clinic$vital_status == "Dead",
+  clinic$death_days_to,
+  clinic$last_contact_days_to
+)
+
+# Vital status as binary: 1 = Dead, 0 = Alive
+clinic$vital_status_binary <- ifelse(clinic$vital_status == "Dead", 1, 0)
+
+# Capitalize gender for consistency
+clinic$gender <- toupper(clinic$gender)
+
+# Filter to analysis-ready patients
+# Keep only smoker and non-smoker, exclude unknown/NA
+surv_data <- clinic[!is.na(clinic$smoking_status) &
+                     !is.na(clinic$survival_time)  &
+                     !is.na(clinic$vital_status)   &
+                     !is.na(clinic$gender), ]
+
+cat("Patients in survival analysis:", nrow(surv_data), "\n")
+print(table(surv_data$smoking_status, surv_data$gender))
+```
+
+```{r}
+# ===================================================
+# Step 2: KM Plot — Comparison 1: Overall Non-Smoker vs Smoker
+# ===================================================
+surv_obj <- Surv(time  = surv_data$survival_time,
+                 event = surv_data$vital_status_binary)
+
+fit_overall <- survfit(surv_obj ~ smoking_status, data = surv_data)
+
+p_km_overall <- ggsurvplot(
+  fit_overall,
+  data        = surv_data,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#4575b4", "#d73027"),
+  legend.labs = c("Non-Smoker", "Smoker"),
+  title       = "Overall Survival: Non-Smoker vs Smoker in TCGA-LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_overall)
+
+png(file.path(plot_dir, "11_KM_overall_nonsmoker_vs_smoker.png"),
+    width = 1200, height = 900, res = 150)
+print(p_km_overall)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 3: KM Plot — Comparison 2: Female Non-Smoker vs Smoker
+# ===================================================
+surv_data_f <- surv_data[surv_data$gender == "FEMALE", ]
+
+surv_obj_f  <- Surv(time  = surv_data_f$survival_time,
+                     event = surv_data_f$vital_status_binary)
+
+fit_female  <- survfit(surv_obj_f ~ smoking_status, data = surv_data_f)
+
+p_km_female <- ggsurvplot(
+  fit_female,
+  data        = surv_data_f,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#4575b4", "#d73027"),
+  legend.labs = c("Non-Smoker", "Smoker"),
+  title       = "Overall Survival: Non-Smoker vs Smoker — Female LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_female)
+
+png(file.path(plot_dir, "12_KM_female_nonsmoker_vs_smoker.png"),
+    width = 1200, height = 900, res = 150)
+print(p_km_female)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 4: KM Plot — Comparison 3: Male Non-Smoker vs Smoker
+# ===================================================
+surv_data_m <- surv_data[surv_data$gender == "MALE", ]
+
+surv_obj_m  <- Surv(time  = surv_data_m$survival_time,
+                     event = surv_data_m$vital_status_binary)
+
+fit_male    <- survfit(surv_obj_m ~ smoking_status, data = surv_data_m)
+
+p_km_male   <- ggsurvplot(
+  fit_male,
+  data        = surv_data_m,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#4575b4", "#d73027"),
+  legend.labs = c("Non-Smoker", "Smoker"),
+  title       = "Overall Survival: Non-Smoker vs Smoker — Male LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_male)
+
+png(file.path(plot_dir, "13_KM_male_nonsmoker_vs_smoker.png"),
+    width = 1200, height = 900, res = 150)
+print(p_km_male)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 5: KM Plot — Comparison 4: Female Non-Smoker vs Male Non-Smoker
+# ===================================================
+surv_data_ns <- surv_data[surv_data$smoking_status == "Non-Smoker", ]
+
+surv_obj_ns  <- Surv(time  = surv_data_ns$survival_time,
+                      event = surv_data_ns$vital_status_binary)
+
+fit_nonsmoker_sex <- survfit(surv_obj_ns ~ gender, data = surv_data_ns)
+
+p_km_nonsmoker_sex <- ggsurvplot(
+  fit_nonsmoker_sex,
+  data        = surv_data_ns,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#d73027", "#4575b4"),
+  legend.labs = c("Female Non-Smoker", "Male Non-Smoker"),
+  title       = "Overall Survival: Female vs Male Non-Smokers in TCGA-LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_nonsmoker_sex)
+
+png(file.path(plot_dir, "14_KM_female_nonsmoker_vs_male_nonsmoker.png"),
+    width = 1200, height = 900, res = 150)
+print(p_km_nonsmoker_sex)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 6: KM Plot — Comparison 5: Female Smoker vs Male Smoker
+# ===================================================
+surv_data_s <- surv_data[surv_data$smoking_status == "Smoker", ]
+
+surv_obj_s  <- Surv(time  = surv_data_s$survival_time,
+                     event = surv_data_s$vital_status_binary)
+
+fit_smoker_sex <- survfit(surv_obj_s ~ gender, data = surv_data_s)
+
+p_km_smoker_sex <- ggsurvplot(
+  fit_smoker_sex,
+  data        = surv_data_s,
+  pval        = TRUE,
+  conf.int    = TRUE,
+  risk.table  = TRUE,
+  palette     = c("#d73027", "#4575b4"),
+  legend.labs = c("Female Smoker", "Male Smoker"),
+  title       = "Overall Survival: Female vs Male Smokers in TCGA-LUAD",
+  xlab        = "Time (Days)",
+  ylab        = "Survival Probability",
+  ggtheme     = theme_bw()
+)
+print(p_km_smoker_sex)
+
+png(file.path(plot_dir, "15_KM_female_smoker_vs_male_smoker.png"),
+    width = 1200, height = 900, res = 150)
+print(p_km_smoker_sex)
+dev.off()
+```
+
+```{r}
+# ===================================================
+# Step 7: MAF Survival Plot — EGFR
+# ===================================================
+library(data.table)
+
+maf_clinical <- as.data.frame(maf_object@clinical.data)
+maf_clinical$Tumor_Sample_Barcode <- as.character(
+  maf_clinical$Tumor_Sample_Barcode)
+
+# Remove ALL columns that will conflict with surv_merge before merging
+cols_to_remove <- c("gender", "survival_time", "vital_status_binary",
+                     "smoking_status")
+maf_clinical <- maf_clinical[, !colnames(maf_clinical) %in% cols_to_remove]
+
+# Prepare surv_merge
+# Trim clinic barcode to 12 chars to match maf_clinical patient-level barcode
+surv_merge <- clinic[, c("Tumor_Sample_Barcode",
+                           "survival_time",
+                           "vital_status_binary",
+                           "smoking_status",
+                           "gender")]
+surv_merge$Tumor_Sample_Barcode <- substr(
+  as.character(surv_merge$Tumor_Sample_Barcode), 1, 12)
+
+# Remove duplicate barcodes in surv_merge after trimming
+surv_merge <- surv_merge[!duplicated(surv_merge$Tumor_Sample_Barcode), ]
+
+# Merge survival and smoking info into maf clinical data
+maf_clinical <- merge(maf_clinical, surv_merge,
+                       by = "Tumor_Sample_Barcode", all.x = TRUE)
+
+# Verify merge success
+cat("Duplicate columns:",
+    colnames(maf_clinical)[duplicated(colnames(maf_clinical))], "\n")
+cat("Non-NA survival_time after merge:",
+    sum(!is.na(maf_clinical$survival_time)), "\n")
+
+maf_object@clinical.data <- data.table::as.data.table(maf_clinical)
+
+# Subset maf by sex for sex-stratified MAF survival plots
+maf_clinical$gender <- toupper(maf_clinical$gender)
+
+maf_female <- subsetMaf(maf_object,
+                         tsb = maf_clinical$Tumor_Sample_Barcode[
+                           !is.na(maf_clinical$gender) &
+                           maf_clinical$gender == "FEMALE"])
+
+maf_male <- subsetMaf(maf_object,
+                       tsb = maf_clinical$Tumor_Sample_Barcode[
+                         !is.na(maf_clinical$gender) &
+                         maf_clinical$gender == "MALE"])
+```
+
+```{r}
+# EGFR — Overall
+png(file.path(plot_dir, "16_MAF_survival_EGFR_overall.png"),
+    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_object,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Displaying
+mafSurvival(maf    = maf_object,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+
+# EGFR — Female only
+png(file.path(plot_dir, "17_MAF_survival_EGFR_female.png"),
+    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_female,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Displaying
+mafSurvival(maf    = maf_female,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+
+# EGFR — Male only
+png(file.path(plot_dir, "18_MAF_survival_EGFR_male.png"),
+    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_male,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Displaying
+mafSurvival(maf    = maf_male,
+            genes  = "EGFR",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+```
+
+```{r}
+# ===================================================
+# Step 8: MAF Survival Plot — LRP1B
+# ===================================================
+
+# LRP1B — Overall
+png(file.path(plot_dir, "19_MAF_survival_LRP1B_overall.png"),
+    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_object,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Displaying
+mafSurvival(maf    = maf_object,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+
+# LRP1B — Female only
+# Sex-specific survival effect of LRP1B given its female-specific transcriptomic signal
+png(file.path(plot_dir, "20_MAF_survival_LRP1B_female.png"),
+    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_female,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Displaying
+mafSurvival(maf    = maf_female,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+
+# LRP1B — Male only
+png(file.path(plot_dir, "21_MAF_survival_LRP1B_male.png"),
+    width = 800, height = 600, res = 150)
+mafSurvival(maf    = maf_male,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+dev.off()
+
+# Displaying
+mafSurvival(maf    = maf_male,
+            genes  = "LRP1B",
+            time   = "survival_time",
+            Status = "vital_status_binary",
+            isTCGA = TRUE,
+            showConfInt = TRUE)
+```
